@@ -5,11 +5,11 @@ import { dirname, join } from 'node:path';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { pipeline } from 'node:stream/promises';
-import { StoreError, assertStore, id } from './store-values.mjs';
+import { StoreError, assertStore } from './store-values.mjs';
 
 const keyPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 const assetPattern = /^[a-zA-Z0-9_-]{1,100}\.(?:m3u8|m4s|ts|mp4|aac|vtt)$/;
-const sessionPattern = /^[a-zA-Z0-9_-]{1,384}\.[a-zA-Z0-9_-]{43}$/;
+const sessionPattern = /^[a-zA-Z0-9_-]{1,256}\.[a-zA-Z0-9_-]{43}$/;
 const prefix = '/v1/store/media/';
 const page = `<!doctype html>
 <html lang="ar" dir="rtl"><meta charset="utf-8">
@@ -59,15 +59,9 @@ function createRelayRequest(relay) {
   });
 }
 
-export function createStoreCamera({ bindings = [], relayUrl, secret, playbackBaseUrl } = {}) {
-  assertStore(Array.isArray(bindings), 'INVALID_CAMERA_STREAM_BINDINGS');
-  const streams = new Map();
-  for (const binding of bindings) {
-    const { key, tenantId, branchId } = binding ?? {};
-    assertStore(typeof key === 'string' && keyPattern.test(key) && !streams.has(key),
-      'INVALID_CAMERA_STREAM_BINDINGS');
-    streams.set(key, id(tenantId, 'CAMERA_TENANT') + '/' + id(branchId, 'CAMERA_BRANCH'));
-  }
+export function createStoreCamera({ keys = [], relayUrl, secret, playbackBaseUrl } = {}) {
+  assertStore(keys.every(key => keyPattern.test(key)), 'INVALID_CAMERA_STREAM_KEYS');
+  const streams = new Set(keys);
   const relay = relayUrl ? new URL(relayUrl) : null;
   const playback = playbackBaseUrl ? new URL(playbackBaseUrl) : null;
   assertStore(!relay || (relay.protocol === 'http:' || relay.protocol === 'https:') &&
@@ -81,13 +75,10 @@ export function createStoreCamera({ bindings = [], relayUrl, secret, playbackBas
 
   const requestRelay = relay && createRelayRequest(relay);
   const sign = data => createHmac('sha256', secret).update(data).digest();
-  const streamsFor = (tenant, branch) => [...streams].filter(([, scope]) => scope === tenant + '/' + branch)
-    .map(([key]) => key);
-  const allows = (tenant, branch, key) => streams.get(key) === tenant + '/' + branch;
-  function issue(tenant, branch, key) {
-    assertStore(allows(tenant, branch, key), 'CAMERA_NOT_FOUND', 404);
+  function issue(key) {
+    assertStore(streams.has(key), 'CAMERA_NOT_AVAILABLE', 503);
     const data = Buffer.from(JSON.stringify({
-      key, scope: streams.get(key), expires: Date.now() + 5 * 60_000, nonce: randomBytes(12).toString('hex'),
+      key, expires: Date.now() + 5 * 60_000, nonce: randomBytes(12).toString('hex'),
     })).toString('base64url');
     return prefix + data + '.' + sign(data).toString('base64url') + '/index.html';
   }
@@ -97,14 +88,13 @@ export function createStoreCamera({ bindings = [], relayUrl, secret, playbackBas
     const [data, signature] = token.split('.');
     const provided = Buffer.from(signature, 'base64url');
     assertStore(provided.length === 32 && timingSafeEqual(sign(data), provided), 'CAMERA_SESSION_INVALID', 403);
-    const { key, scope, expires } = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
-    assertStore(typeof scope === 'string' && streams.get(key) === scope && Date.now() < expires,
-      'CAMERA_SESSION_EXPIRED', 403);
+    const { key, expires } = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    assertStore(streams.has(key) && Date.now() < expires, 'CAMERA_SESSION_EXPIRED', 403);
     return key;
   }
 
-  function playbackUrl(tenant, branch, key, time) {
-    if (!playback || !allows(tenant, branch, key)) return null;
+  function playbackUrl(key, time) {
+    if (!playback || !streams.has(key)) return null;
     const url = new URL(playback);
     url.searchParams.set('camera', key);
     url.searchParams.set('at', new Date(time).toISOString());
@@ -184,5 +174,5 @@ export function createStoreCamera({ bindings = [], relayUrl, secret, playbackBas
     }
   }
 
-  return { streamsFor, allows, issue, playbackUrl, serve };
+  return { streams, issue, playbackUrl, serve };
 }
