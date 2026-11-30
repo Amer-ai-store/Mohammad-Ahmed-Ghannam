@@ -48,3 +48,7 @@ The CI workflow generates platform scaffolds in each runner to keep the reposito
 - The demo operates on fabricated examples only. No bank or account credentials are embedded.
 
 See `docs/ARCHITECTURE.md`, `docs/TRUSTSOFT_MATCHING_PLAN.md`, and `backend/migrations/0001_erp_initial.sql`.
+
+## Store operations
+
+See [تشغيل نقاط بيع جوافة ERP](docs/STORE_OPERATIONS_AR.md) for provisioning, the legacy catalog import, payments, mobile accounting, cameras, signed packaging and acceptance.

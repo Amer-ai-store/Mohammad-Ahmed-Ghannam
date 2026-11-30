@@ -1,0 +1,20 @@
+{$ERP_STORE_DOMAIN} {
+	encode gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+	@gateway path /v1/* /health/live
+	handle @gateway {
+		reverse_proxy 127.0.0.1:8721
+	}
+	handle_path /releases/* {
+		root * {$ERP_PRIVATE_RELEASE_ROOT}
+		file_server
+	}
+	handle {
+		root * {$ERP_PRIVATE_WEB_ROOT}
+		try_files {path} /index.html
+		file_server
+	}
+}

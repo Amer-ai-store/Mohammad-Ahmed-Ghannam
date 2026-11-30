@@ -71,8 +71,11 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/tests/erp_personnel_settings_ci.sql
       - name: Install new ERP-only immutable daily movement schema with tenant/branch RLS
         run: psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/migrations/0007_independent_item_movement_events.sql
-      - name: Seed synthetic users and cheques in disposable database
-        run: psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/api/test/ci_seed.sql
+      - name: Install and seed independent store operations
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/migrations/0008_store_operations.sql
+          psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/api/test/ci_seed.sql
+          psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/api/test/store_seed.sql
       - name: Reject movement and branch grant edits, cross-company returns and unauthorized SQL writes
         run: psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/tests/erp_daily_movement_ci.sql
       - name: Assert single and cumulative refund value VAT and cost caps using synthetic SQL
@@ -90,5 +93,7 @@ jobs:
       - name: Verify OIDC JWT, tenant separation, RLS and no-write API
         working-directory: jawafa-erp-ai/api
         env:
+          ERP_TEST_STORE_DATABASE_URL: postgresql://erp_ci_store_login:ci-only-store-synthetic@localhost:5432/jawafa_erp_ci
+          ERP_TEST_CATALOG_DATABASE_URL: postgresql://erp_ci_catalog_login:ci-only-catalog-synthetic@localhost:5432/jawafa_erp_ci
           ERP_TEST_DATABASE_URL: postgresql://erp_ci_api_login:ci-only-synthetic-never-production@localhost:5432/jawafa_erp_ci
         run: npm test
