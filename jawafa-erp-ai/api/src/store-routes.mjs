@@ -12,10 +12,8 @@ const routes = [
   ['GET', '/catalog', READ_STORE, (s, { params }) => s.catalog(params)],
   ['GET', '/catalog/prices', READ_FINANCE, async s => ({ items: await s.priceHistory() })],
   ['POST', '/catalog/prices', SUPERVISOR, (s, { body }) => s.updatePrice(body)],
-  ['GET', '/registers', READ_STORE, async (s, { camera }) => ({ items: (await s.registers()).map(row => ({
-    register_id: row.register_id, scale_profile: row.scale_profile,
-    has_camera: camera.allows(s.tenant, s.branch, row.stream_key),
-  })) })],
+  ['GET', '/registers', READ_STORE, async s => ({ items: (await s.registers()).map(row =>
+    ({ register_id: row.register_id, scale_profile: row.scale_profile, has_camera: Boolean(row.stream_key) })) })],
   ['GET', '/shifts', READ_STORE, async s => ({ items: await s.shifts() })],
   ['POST', '/shifts', SALE, (s, { body }) => s.openShift(body)],
   ['POST', /^\/shifts\/([^/]+)\/close$/, SUPERVISOR, (s, { resource, body }) => s.closeShift(resource, body)],
@@ -34,26 +32,24 @@ const routes = [
   ['POST', '/opening', FINANCE, (s, { body }) => s.opening(body)],
   ['GET', '/reports', READ_FINANCE, (s, { params }) => s.report(params)],
   ['GET', '/cameras', VIEW_CAMERA, async (s, { camera }) => ({
-    items: (await s.registers()).filter(row => camera.allows(s.tenant, s.branch, row.stream_key)),
-    streams: s.role === 'supervisor' ? camera.streamsFor(s.tenant, s.branch) : [],
+    items: (await s.registers()).filter(row => row.stream_key),
+    streams: s.role === 'supervisor' ? [...camera.streams] : [],
   })],
-  ['POST', '/cameras', SUPERVISOR, (s, { body, camera }) =>
-    s.registerCamera(body, key => camera.allows(s.tenant, s.branch, key))],
+  ['POST', '/cameras', SUPERVISOR, (s, { body, camera }) => s.registerCamera(body, camera.streams)],
   ['POST', '/cameras/view', VIEW_CAMERA, async (s, { body, camera }) => {
     const registerId = label(body.registerId, 'REGISTER', 64);
     const row = (await s.registers()).find(register => register.register_id === registerId);
     assertStore(row?.stream_key, 'CAMERA_NOT_FOUND', 404);
-    return { viewPath: camera.issue(s.tenant, s.branch, row.stream_key) };
+    return { viewPath: camera.issue(row.stream_key) };
   }],
   ['GET', /^\/documents\/([^/]+)\/camera$/, VIEW_CAMERA, async (s, { resource, camera }) => {
     const row = await s.getDocument(resource);
     assertStore(row.posted_at && row.posting?.camera, 'CAMERA_EVENT_NOT_FOUND', 404);
     const event = row.posting.camera;
-    assertStore(camera.allows(s.tenant, s.branch, event.stream_key), 'CAMERA_EVENT_NOT_FOUND', 404);
     return {
       registerId: event.registerId,
       recordedAt: row.posted_at,
-      playbackUrl: event.playback ? camera.playbackUrl(s.tenant, s.branch, event.stream_key, row.posted_at) : null,
+      playbackUrl: event.playback ? camera.playbackUrl(event.stream_key, row.posted_at) : null,
     };
   }],
 ];
