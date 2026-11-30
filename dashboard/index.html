@@ -413,6 +413,17 @@ nav.side{gap:.5rem}
 <section class="view" data-view="jawafa-monitor" aria-labelledby="h-jawafa-monitor" hidden>
 <div class="view-head"><div><span class="eyebrow">JAWAFA · UNIFIED COMMAND · FORENSIC READ ONLY</span><h1 id="h-jawafa-monitor">مراقبة الخادم</h1><p class="muted small">المصدر: <span data-jawafa-source="jawafa-monitor">مرجع تاريخي — لم يُعتمد مصدر حي</span> · آخر تحديث: <span data-jawafa-updated="jawafa-monitor">غير متوفر</span></p></div><span class="pill warn" data-jawafa-status="jawafa-monitor">NOT_CONNECTED</span></div>
 <div class="panel" data-jawafa-pane="jawafa-monitor"><p class="muted">سجل تشغيل جوافة مستقل عن البيانات الأصلية. لا توجد بيانات SQL متصلة بهذه الواجهة حتى اجتياز اختبارات مصدر القراءة.</p></div>
+<section class="panel" id="jawaffa-private-controls" aria-label="فحوص البوابة الخاصة" style="margin-top:16px">
+<h2>JAWAFFASVR — فحوص البوابة الخاصة</h2>
+<p class="muted small">غير متصل افتراضياً. لا يتم إرسال أي طلب حتى اعتماد عنوان البوابة الخاصة والتحقق من المصادقة. لا يتم عرض بيانات SQL أو تفاصيل الخادم الحساسة.</p>
+<div class="toolbar" style="flex-wrap:wrap">
+<button type="button" class="btn" data-jawaffa-check="/health" disabled>فحص الخادم</button>
+<button type="button" class="btn" data-jawaffa-check="/database/health" disabled>فحص قاعدة البيانات</button>
+<button type="button" class="btn" data-jawaffa-check="/backups/status" disabled>فحص النسخ الاحتياطية</button>
+<button type="button" class="btn" data-jawaffa-check="/exports/status" disabled>فحص التصدير</button>
+<button type="button" class="btn" id="jawaffa-recover" disabled>استعادة الاتصال — غير معتمدة</button>
+</div><p id="jawaffa-result" role="status">NOT_CONNECTED — لم يتم اعتماد البوابة الخاصة.</p>
+</section>
 <section id="aman-access-entry" aria-label="أمان — مراقبة الدخول والجلسات" style="margin-top:16px">
 <div id="aman-access-native" aria-live="polite"><p>جارٍ تحميل مراقبة الدخول…</p></div>
 <noscript>يلزم تفعيل JavaScript لعرض مراقبة الدخول.</noscript>
@@ -2967,3 +2978,5 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)reload()})
 <script type="module" src="release-verification.mjs"></script>
 <script type="module" src="jawafa-acceptance.mjs"></script>
 <script type="module" src="central-transfer-audit.mjs"></script>
+
+<script type="module" src="jawaffa-control.js"></script>
