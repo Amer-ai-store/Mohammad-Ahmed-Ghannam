@@ -1,0 +1,39 @@
+{
+  "familyCode": "VERIFY_FAMILY_CODE",
+  "families": {"schema": "dbo", "table": "Families", "codeColumn": "FamCode"},
+  "items": {
+    "schema": "dbo", "table": "Items",
+    "columns": {
+      "itemCode": "ItemCode", "familyCode": "FamCode",
+      "description": "Description", "active": "VERIFY_ACTIVE_COLUMN"
+    },
+    "sourceFields": [],
+    "invertActive": false
+  },
+  "units": {
+    "schema": "dbo", "table": "VERIFY_UNITS_OBJECT",
+    "columns": {
+      "itemCode": "VERIFY_ITEM_COLUMN", "unitCode": "VERIFY_UNIT_COLUMN",
+      "baseMilliunitsPerUnit": "VERIFY_CONVERSION_COLUMN",
+      "priceFils": "VERIFY_PRICE_COLUMN", "taxBps": "VERIFY_TAX_RATE_COLUMN",
+      "taxIncluded": "VERIFY_PRICE_INCLUDES_TAX_COLUMN"
+    },
+    "baseMultiplier": 1000,
+    "priceMultiplier": 1000,
+    "taxMultiplier": 100
+  },
+  "keys": [
+    {
+      "kind": "barcode", "schema": "dbo", "table": "VERIFY_BARCODE_OBJECT",
+      "columns": {"itemCode": "VERIFY_ITEM", "unitCode": "VERIFY_UNIT", "code": "VERIFY_BARCODE"}
+    },
+    {
+      "kind": "plu", "schema": "dbo", "table": "VERIFY_PLU_OBJECT",
+      "columns": {"itemCode": "VERIFY_ITEM", "unitCode": "VERIFY_UNIT", "code": "VERIFY_PLU", "profile": "VERIFY_PROFILE"}
+    },
+    {
+      "kind": "hotkey", "schema": "dbo", "table": "VERIFY_HOTKEY_OBJECT",
+      "columns": {"itemCode": "VERIFY_ITEM", "unitCode": "VERIFY_UNIT", "code": "VERIFY_HOTKEY", "profile": "VERIFY_PROFILE"}
+    }
+  ]
+}
