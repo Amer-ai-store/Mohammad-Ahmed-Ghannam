@@ -41,6 +41,8 @@ jobs:
         run: npm run lint
       - name: Unit and regression tests
         run: npm test
+      - name: Build web bundle without Vercel quota
+        run: npm run export:web
       - name: Dashboard JavaScript syntax and roster regression
         run: |
           node --check ../dashboard/luqta-integration.js
