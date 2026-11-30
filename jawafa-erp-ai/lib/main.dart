@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'src/domain/cheque.dart';
 import 'src/domain/journal.dart';
 import 'src/network/erp_gateway_client.dart';
+import 'src/network/store_gateway.dart';
+import 'src/ui/store_workspace.dart';
 import 'src/ui/erp_visual_system.dart';
 import 'src/ui/erp_report_catalog_view.dart';
 
@@ -38,6 +40,7 @@ enum ErpArea {
   pointOfSale,
   audit,
   reports,
+  storeReports,
 }
 
 const areaLabels = <ErpArea, String>{
@@ -52,6 +55,7 @@ const areaLabels = <ErpArea, String>{
   ErpArea.pointOfSale: 'المبيعات ونقاط البيع',
   ErpArea.audit: 'سجل التدقيق',
   ErpArea.reports: 'التقارير',
+  ErpArea.storeReports: 'تقارير المتجر',
 };
 const areaIcons = <ErpArea, IconData>{
   ErpArea.overview: Icons.dashboard_outlined,
@@ -65,6 +69,7 @@ const areaIcons = <ErpArea, IconData>{
   ErpArea.pointOfSale: Icons.point_of_sale_outlined,
   ErpArea.audit: Icons.verified_user_outlined,
   ErpArea.reports: Icons.bar_chart_outlined,
+  ErpArea.storeReports: Icons.receipt_long_outlined,
 };
 
 class ErpShell extends StatefulWidget {
@@ -76,6 +81,19 @@ class ErpShell extends StatefulWidget {
 
 class _ErpShellState extends State<ErpShell> {
   ErpArea selected = ErpArea.overview;
+  late final StoreGateway? store = StoreGateway.configured();
+
+  @override
+  void initState() {
+    super.initState();
+    if (store != null) selected = ErpArea.pointOfSale;
+  }
+
+  @override
+  void dispose() {
+    store?.close();
+    super.dispose();
+  }
   ErpDepartment? activeDepartment;
 
   static const departmentPages = <ErpDepartment, List<ErpArea>>{
@@ -174,7 +192,10 @@ class _ErpShellState extends State<ErpShell> {
                 title: const Text('نظرة عامة للقسم'),
                 onTap: () => selectDepartment(department, closeDrawer: mobile),
               ),
-              for (final area in departmentPages[department]!)
+              for (final area in [
+                ...departmentPages[department]!,
+                if (store != null && department == ErpDepartment.accounting) ErpArea.storeReports,
+              ])
                 ListTile(
                   key: Key('menu_${area.name}'),
                   dense: true,
@@ -194,7 +215,7 @@ class _ErpShellState extends State<ErpShell> {
         const Padding(
           padding: EdgeInsets.all(14),
           child: Text(
-            'شاشات TrustSoft قيد الدراسة · لا اتصال مالي إنتاجي.',
+            'جوافة ERP · إدارة المتجر',
             style: TextStyle(fontSize: 11, color: ErpPalette.muted),
           ),
         ),
@@ -202,9 +223,25 @@ class _ErpShellState extends State<ErpShell> {
     );
   }
 
+  static const storeShortcuts = <ErpArea>[
+    ErpArea.pointOfSale, ErpArea.inventory, ErpArea.journal, ErpArea.storeReports,
+  ];
+  static const storeShortcutLabels = ['المبيعات', 'الأصناف', 'المحاسبة', 'التقارير'];
+
   Widget currentContent() {
     if (activeDepartment != null) {
       return ErpDepartmentLanding(department: activeDepartment!);
+    }
+    final storeArea = switch (selected) {
+      ErpArea.pointOfSale => StoreArea.sales,
+      ErpArea.inventory => StoreArea.catalog,
+      ErpArea.journal || ErpArea.procurement => StoreArea.accounting,
+      ErpArea.storeReports => StoreArea.reports,
+      _ => null,
+    };
+    final configuredStore = store;
+    if (configuredStore != null && storeArea != null) {
+      return StoreWorkspace(key: ValueKey(selected), gateway: configuredStore, area: storeArea);
     }
     switch (selected) {
       case ErpArea.overview:
@@ -242,6 +279,11 @@ class _ErpShellState extends State<ErpShell> {
         );
       case ErpArea.reports:
         return ErpReportCatalogView(historicalReader: widget.gateway);
+      case ErpArea.storeReports:
+        return const PendingModuleView(
+          title: 'تقارير المتجر',
+          details: 'اتصل بخدمة المتجر لعرض المبيعات والتحصيل والنتيجة المحاسبية.',
+        );
     }
   }
 
@@ -263,17 +305,26 @@ class _ErpShellState extends State<ErpShell> {
               icon: const Icon(Icons.search),
               tooltip: 'البحث عن مجموعة',
             ),
-            const Padding(
-              padding: EdgeInsetsDirectional.only(end: 12),
-              child: Center(child: ErpNonLiveBadge()),
-            ),
+            if (store == null)
+              const Padding(
+                padding: EdgeInsetsDirectional.only(end: 12),
+                child: Center(child: ErpNonLiveBadge()),
+              ),
           ],
         ),
         drawer: wide ? null : Drawer(
           backgroundColor: ErpPalette.background,
           child: SafeArea(child: navEntries(mobile: true)),
         ),
-        bottomNavigationBar: wide ? null : NavigationBar(
+        bottomNavigationBar: wide ? null : store != null ? NavigationBar(
+          key: const Key('erp_store_mobile_nav'),
+          selectedIndex: storeShortcuts.contains(selected) ? storeShortcuts.indexOf(selected) : 0,
+          onDestinationSelected: (index) => select(storeShortcuts[index]),
+          destinations: [
+            for (final (index, area) in storeShortcuts.indexed)
+              NavigationDestination(icon: Icon(areaIcons[area]), label: storeShortcutLabels[index]),
+          ],
+        ) : NavigationBar(
           key: const Key('erp_mobile_departments'),
           height: 70,
           backgroundColor: ErpPalette.surface,
