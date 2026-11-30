@@ -42,6 +42,8 @@ jobs:
       PGDATABASE: jawafa_erp_api_ci
       PGUSER: postgres
       PGPASSWORD: ci-only-never-production
+      ERP_TEST_STORE_DATABASE_URL: postgresql://erp_ci_store_login:ci-only-store-synthetic@localhost:5432/jawafa_erp_api_ci
+      ERP_TEST_CATALOG_DATABASE_URL: postgresql://erp_ci_catalog_login:ci-only-catalog-synthetic@localhost:5432/jawafa_erp_api_ci
       ERP_TEST_DATABASE_URL: postgresql://erp_ci_api_login:ci-only-synthetic-never-production@localhost:5432/jawafa_erp_api_ci
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -59,7 +61,9 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/migrations/0005_supplier_invoice_guards.sql
           psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/migrations/0006_personnel_permissions_settings.sql
           psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/migrations/0007_independent_item_movement_events.sql
+          psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/migrations/0008_store_operations.sql
           psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/api/test/ci_seed.sql
+          psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/api/test/store_seed.sql
       - name: Install pinned API dependencies
         working-directory: jawafa-erp-ai/api
         run: npm install --no-audit --no-fund

@@ -5,6 +5,9 @@ import pg from 'pg';
 import { createOidcVerifier } from './auth.mjs';
 import { independentDailyMovement } from './independent_daily_movement.mjs';
 import { historicalComparisonWindows, compareIndependentErpYears } from './daily_yoy_comparison.mjs';
+import { createStoreCamera } from './store-camera.mjs';
+import { handleStore } from './store-routes.mjs';
+import { createStoreSessions } from './store-session.mjs';
 
 const { Pool } = pg;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,13 +46,13 @@ function reply(res, status, data, requestId, origin) {
   res.end(JSON.stringify(data));
 }
 
-/** Read-only JAWAFA ERP API: never expose pg connection to Flutter clients. */
-export function createServer({ pool, verifyToken, allowedOrigins = [] }) {
+/** Original reader and separately provisioned store operations. */
+export function createServer({ pool, storePool, verifyToken, allowedOrigins = [], camera = createStoreCamera(), sessions }) {
   if (!pool || typeof verifyToken !== 'function') {
     throw new Error('DATABASE_POOL_AND_VERIFIER_REQUIRED');
   }
   const origins = new Set(allowedOrigins);
-  return http.createServer(async (req, res) => {
+  return http.createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) => {
     const requestId = randomUUID();
     let db;
     let inTransaction = false;
@@ -58,11 +61,16 @@ export function createServer({ pool, verifyToken, allowedOrigins = [] }) {
       const origin = req.headers.origin;
       const cors = typeof origin === 'string' && origins.has(origin) ? origin : undefined;
       if (origin && !cors) return send(403, { error: 'ORIGIN_NOT_ALLOWED' });
+      const requestUrl = new URL(req.url ?? '/', 'http://localhost');
+      const pathname = requestUrl.pathname;
+      const storePath = pathname.startsWith('/v1/store/') && pathname.length <= 550;
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
           'access-control-allow-origin': cors ?? 'null',
-          'access-control-allow-methods': 'GET, OPTIONS',
-          'access-control-allow-headers': 'authorization, x-erp-tenant-id, x-erp-branch-id',
+          'access-control-allow-methods': storePath && storePool ? 'GET, POST, OPTIONS' : 'GET, OPTIONS',
+          'access-control-allow-headers': storePath && storePool
+            ? 'authorization, x-erp-tenant-id, x-erp-branch-id, idempotency-key, content-type'
+            : 'authorization, x-erp-tenant-id, x-erp-branch-id',
           'cache-control': 'no-store',
           'x-request-id': requestId,
           vary: 'Origin',
@@ -70,9 +78,15 @@ export function createServer({ pool, verifyToken, allowedOrigins = [] }) {
         res.end();
         return;
       }
+      if (storePath && storePool) {
+        const sendStore = (status, body) => send(status, body, cors);
+        if (pathname.startsWith('/v1/store/session/') && sessions) {
+          return sessions.handle(req, pathname, sendStore);
+        }
+        if (pathname.startsWith('/v1/store/media/')) return camera.serve(req, res, requestUrl, sendStore);
+        return handleStore({ req, url: requestUrl, pool: storePool, verifyToken, camera, send: sendStore });
+      }
       if (req.method !== 'GET') return send(405, { error: 'METHOD_NOT_ALLOWED' }, cors);
-      const requestUrl = new URL(req.url ?? '/', 'http://localhost');
-      const pathname = requestUrl.pathname;
       if (pathname === '/health/live') {
         return send(200, { status: 'up', service: 'jawafa-erp-ai-api' }, cors);
       }
@@ -401,19 +415,45 @@ export function buildRuntimeConfig(env = process.env) {
       !(localTest && /^http:\/\/localhost:\d+$/.test(x)))) {
     throw new Error('CORS_ORIGINS_HTTPS_REQUIRED');
   }
-  return { pool, verifier, allowedOrigins };
+  const operations = env.ERP_STORE_DATABASE_URL;
+  let storePool;
+  if (operations) {
+    const storeUrl = new URL(operations);
+    if (!['postgres:', 'postgresql:'].includes(storeUrl.protocol) ||
+        storeUrl.username === dbUrl.username ||
+        localTest && !['127.0.0.1', 'localhost'].includes(storeUrl.hostname)) {
+      throw new Error('DISTINCT_STORE_DATABASE_ROLE_REQUIRED');
+    }
+    if (storeUrl.search) throw new Error('STORE_DATABASE_URL_QUERY_NOT_ALLOWED');
+    storePool = new Pool({
+      connectionString: operations,
+      ssl: localTest ? false : { rejectUnauthorized: true },
+      max: 10, idleTimeoutMillis: 5000, connectionTimeoutMillis: 3000, statement_timeout: 8000,
+    });
+  }
+  const camera = createStoreCamera({
+    bindings: JSON.parse(env.ERP_CAMERA_STREAM_BINDINGS ?? '[]'),
+    relayUrl: env.ERP_CAMERA_HLS_ORIGIN, secret: env.ERP_CAMERA_SESSION_SECRET,
+    playbackBaseUrl: env.ERP_CAMERA_PLAYBACK_BASE_URL,
+  });
+  const sessions = createStoreSessions({
+    deviceUrl: env.ERP_OIDC_DEVICE_URL, tokenUrl: env.ERP_OIDC_TOKEN_URL,
+    clientId: env.ERP_OIDC_STORE_CLIENT_ID, audience: env.ERP_OIDC_DEVICE_AUDIENCE,
+    verificationHosts: (env.ERP_OIDC_VERIFICATION_HOSTS ?? '').split(',').map(x => x.trim()).filter(Boolean),
+  });
+  return { pool, storePool, verifier, allowedOrigins, camera, sessions };
 }
 
 export async function startFromEnvironment(env = process.env) {
-  const { pool, verifier, allowedOrigins } = buildRuntimeConfig(env);
+  const { pool, storePool, verifier, allowedOrigins, camera, sessions } = buildRuntimeConfig(env);
   const port = Number(env.PORT ?? '8080');
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('INVALID_LISTEN_PORT');
   }
   const host = env.ERP_BIND_HOST ?? '127.0.0.1';
-  const server = createServer({ pool, verifyToken: verifier, allowedOrigins });
+  const server = createServer({ pool, storePool, verifyToken: verifier, allowedOrigins, camera, sessions });
   server.listen(port, host);
-  return { server, pool };
+  return { server, pool, storePool };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
