@@ -259,12 +259,32 @@ GRANT USAGE ON SEQUENCE erp.store_price_changes_revision_seq TO erp_store_runtim
 
 GRANT SELECT, INSERT ON erp.journal_headers, erp.journal_lines,
   erp.purchase_invoices, erp.purchase_invoice_lines TO erp_store_runtime;
+
+-- Store postings are available through the branch-authorized store endpoints.
+-- Keep the existing tenant-wide reader restricted to legacy financial records.
+ALTER TABLE erp.journal_headers ADD COLUMN store_branch_id uuid,
+  ADD FOREIGN KEY (tenant_id, store_branch_id) REFERENCES erp.store_branches;
+ALTER TABLE erp.purchase_invoices ADD COLUMN store_branch_id uuid,
+  ADD FOREIGN KEY (tenant_id, store_branch_id) REFERENCES erp.store_branches;
+CREATE POLICY legacy_journal_read ON erp.journal_headers AS RESTRICTIVE FOR SELECT TO erp_api_reader
+  USING (store_branch_id IS NULL);
+CREATE POLICY legacy_purchase_read ON erp.purchase_invoices AS RESTRICTIVE FOR SELECT TO erp_api_reader
+  USING (store_branch_id IS NULL);
+CREATE POLICY legacy_journal_line_read ON erp.journal_lines AS RESTRICTIVE FOR SELECT TO erp_api_reader
+  USING (EXISTS (SELECT 1 FROM erp.journal_headers h
+    WHERE h.tenant_id = journal_lines.tenant_id AND h.journal_id = journal_lines.journal_id));
+CREATE POLICY legacy_purchase_line_read ON erp.purchase_invoice_lines AS RESTRICTIVE FOR SELECT TO erp_api_reader
+  USING (EXISTS (SELECT 1 FROM erp.purchase_invoices i
+    WHERE i.tenant_id = purchase_invoice_lines.tenant_id AND i.purchase_invoice_id = purchase_invoice_lines.purchase_invoice_id));
+
 CREATE POLICY store_journal_post ON erp.journal_headers FOR INSERT TO erp_store_runtime
-  WITH CHECK (tenant_id = nullif(current_setting('erp.tenant_id', true),'')::uuid);
+  WITH CHECK (tenant_id = nullif(current_setting('erp.tenant_id', true),'')::uuid
+    AND store_branch_id = nullif(current_setting('erp.branch_id', true),'')::uuid);
 CREATE POLICY store_journal_line_post ON erp.journal_lines FOR INSERT TO erp_store_runtime
   WITH CHECK (tenant_id = nullif(current_setting('erp.tenant_id', true),'')::uuid);
 CREATE POLICY store_purchase_post ON erp.purchase_invoices FOR INSERT TO erp_store_runtime
-  WITH CHECK (tenant_id = nullif(current_setting('erp.tenant_id', true),'')::uuid);
+  WITH CHECK (tenant_id = nullif(current_setting('erp.tenant_id', true),'')::uuid
+    AND store_branch_id = nullif(current_setting('erp.branch_id', true),'')::uuid);
 CREATE POLICY store_purchase_line_post ON erp.purchase_invoice_lines FOR INSERT TO erp_store_runtime
   WITH CHECK (tenant_id = nullif(current_setting('erp.tenant_id', true),'')::uuid);
 GRANT SELECT, INSERT ON erp.store_catalog_imports TO erp_catalog_importer;

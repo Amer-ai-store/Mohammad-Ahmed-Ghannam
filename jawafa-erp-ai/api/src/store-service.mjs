@@ -329,8 +329,8 @@ export class StoreService {
     const date = businessDate();
     if (journalId) {
       await this.db.query(
-        `INSERT INTO erp.journal_headers (tenant_id,journal_id,journal_ref,journal_date,created_by)
-         VALUES ($1,$2,$3,$4,$5)`, [this.tenant, journalId, 'STORE-' + doc.document_id, date, this.actor],
+        `INSERT INTO erp.journal_headers (tenant_id,journal_id,journal_ref,journal_date,created_by,store_branch_id)
+         VALUES ($1,$2,$3,$4,$5,$6)`, [this.tenant, journalId, 'STORE-' + doc.document_id, date, this.actor, this.branch],
       );
       await this.db.query(
         `INSERT INTO erp.journal_lines
@@ -550,9 +550,9 @@ export class StoreService {
     }
     await this.db.query(
       `INSERT INTO erp.purchase_invoices
-       (tenant_id,purchase_invoice_id,supplier_id,original_invoice_number,invoice_date,total_fils,created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [this.tenant, documentId, data.supplierId, data.reference, data.invoiceDate, data.totalFils, doc.created_by],
+       (tenant_id,purchase_invoice_id,supplier_id,original_invoice_number,invoice_date,total_fils,created_by,store_branch_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [this.tenant, documentId, data.supplierId, data.reference, data.invoiceDate, data.totalFils, doc.created_by, this.branch],
     );
     const stockByItem = new Map();
     for (const [index, line] of data.lines.entries()) {
@@ -661,10 +661,10 @@ export class StoreService {
     };
   }
 
-  async registerCamera(body, enabledStreams) {
+  async registerCamera(body, canAssign) {
     const registerId = label(body.registerId, 'REGISTER', 64);
     const key = label(body.streamKey, 'CAMERA_STREAM', 64);
-    assertStore(enabledStreams.has(key) && typeof body.playback === 'boolean', 'CAMERA_STREAM_NOT_CONFIGURED');
+    assertStore(canAssign(key) && typeof body.playback === 'boolean', 'CAMERA_STREAM_NOT_CONFIGURED');
     const register = await this.first(
       'SELECT 1 FROM erp.store_registers WHERE tenant_id=$1 AND branch_id=$2 AND register_id=$3', [registerId],
     );

@@ -63,7 +63,7 @@ export function createServer({ pool, storePool, verifyToken, allowedOrigins = []
       if (origin && !cors) return send(403, { error: 'ORIGIN_NOT_ALLOWED' });
       const requestUrl = new URL(req.url ?? '/', 'http://localhost');
       const pathname = requestUrl.pathname;
-      const storePath = pathname.startsWith('/v1/store/') && pathname.length <= 420;
+      const storePath = pathname.startsWith('/v1/store/') && pathname.length <= 550;
       if (req.method === 'OPTIONS') {
         res.writeHead(204, {
           'access-control-allow-origin': cors ?? 'null',
@@ -432,7 +432,7 @@ export function buildRuntimeConfig(env = process.env) {
     });
   }
   const camera = createStoreCamera({
-    keys: (env.ERP_CAMERA_STREAM_KEYS ?? '').split(',').map(key => key.trim()).filter(Boolean),
+    bindings: JSON.parse(env.ERP_CAMERA_STREAM_BINDINGS ?? '[]'),
     relayUrl: env.ERP_CAMERA_HLS_ORIGIN, secret: env.ERP_CAMERA_SESSION_SECRET,
     playbackBaseUrl: env.ERP_CAMERA_PLAYBACK_BASE_URL,
   });
