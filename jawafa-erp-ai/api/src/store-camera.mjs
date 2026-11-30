@@ -2,8 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { request as httpRequest } from 'node:http';
-import { request as httpsRequest } from 'node:https';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { StoreError, assertStore } from './store-values.mjs';
 
@@ -34,32 +33,7 @@ else if (window.Hls && Hls.isSupported()) {
 } else status.textContent = 'هذا المتصفح لا يدعم تشغيل البث.';
 video.addEventListener('error', () => { status.textContent = 'البث غير متاح.'; });`;
 
-function createRelayRequest(relay) {
-  const request = relay.protocol === 'https:' ? httpsRequest : httpRequest;
-  const fixedOptions = {
-    hostname: relay.hostname === '[::1]' ? '::1' : '127.0.0.1',
-    port: relay.port || (relay.protocol === 'https:' ? 443 : 80),
-    method: 'GET',
-    agent: false,
-    ...(relay.protocol === 'https:' && relay.hostname === 'localhost' ? { servername: 'localhost' } : {}),
-  };
-  return path => new Promise((resolve, reject) => {
-    // The local address and port come exclusively from startup configuration.
-    // The HLS resource can only supply the request path and query.
-    const outbound = request({ ...fixedOptions, path, signal: AbortSignal.timeout(10000) }, incoming => {
-      if (incoming.statusCode < 200 || incoming.statusCode >= 300) {
-        incoming.destroy();
-        reject(new StoreError(503, 'CAMERA_OFFLINE'));
-        return;
-      }
-      resolve(incoming);
-    });
-    outbound.once('error', reject);
-    outbound.end();
-  });
-}
-
-export function createStoreCamera({ keys = [], relayUrl, secret, playbackBaseUrl } = {}) {
+export function createStoreCamera({ keys = [], relayUrl, secret, playbackBaseUrl, fetchImpl = fetch } = {}) {
   assertStore(keys.every(key => keyPattern.test(key)), 'INVALID_CAMERA_STREAM_KEYS');
   const streams = new Set(keys);
   const relay = relayUrl ? new URL(relayUrl) : null;
@@ -73,7 +47,6 @@ export function createStoreCamera({ keys = [], relayUrl, secret, playbackBaseUrl
   assertStore(!streams.size || relay && typeof secret === 'string' &&
     Buffer.byteLength(secret) >= 32, 'CAMERA_RELAY_AND_SESSION_SECRET_REQUIRED');
 
-  const requestRelay = relay && createRelayRequest(relay);
   const sign = data => createHmac('sha256', secret).update(data).digest();
   function issue(key) {
     assertStore(streams.has(key), 'CAMERA_NOT_AVAILABLE', 503);
@@ -128,22 +101,21 @@ export function createStoreCamera({ keys = [], relayUrl, secret, playbackBaseUrl
         return res.end(page);
       }
       assertStore(assetPattern.test(asset), 'CAMERA_ASSET_INVALID', 404);
-      const params = new URLSearchParams();
+      const target = new URL('/' + key + '/' + asset, relay);
       for (const [name, value] of url.searchParams) {
         if ((name === '_HLS_msn' || name === '_HLS_part') && /^\d{1,10}$/.test(value) ||
-            name === '_HLS_skip' && ['YES', 'v2'].includes(value)) params.set(name, value);
+            name === '_HLS_skip' && ['YES', 'v2'].includes(value)) target.searchParams.set(name, value);
       }
-      const path = '/' + key + '/' + asset + (params.size ? '?' + params : '');
-      const upstream = await requestRelay(path);
-      const contentLength = Number(upstream.headers['content-length'] ?? 0);
-      if (contentLength > 24 * 1024 * 1024) {
-        upstream.destroy();
-        throw new StoreError(503, 'CAMERA_ASSET_TOO_LARGE');
-      }
+      const response = await fetchImpl(target, {
+        redirect: 'error', signal: AbortSignal.timeout(10000),
+      });
+      assertStore(response.ok && response.body, 'CAMERA_OFFLINE', 503);
+      const contentLength = Number(response.headers.get('content-length') ?? 0);
+      assertStore(contentLength <= 24 * 1024 * 1024, 'CAMERA_ASSET_TOO_LARGE', 503);
       if (asset.endsWith('.m3u8')) {
         const chunks = [];
         let length = 0;
-        for await (const chunk of upstream) {
+        for await (const chunk of response.body) {
           length += chunk.length;
           assertStore(length <= 128 * 1024, 'CAMERA_PLAYLIST_TOO_LARGE', 503);
           chunks.push(chunk);
@@ -160,7 +132,7 @@ export function createStoreCamera({ keys = [], relayUrl, secret, playbackBaseUrl
       const type = { m4s: 'video/mp4', mp4: 'video/mp4', ts: 'video/mp2t', aac: 'audio/aac', vtt: 'text/vtt' }[ext];
       res.writeHead(200, { ...security, 'content-type': type });
       let streamed = 0;
-      await pipeline(upstream, async function* (chunks) {
+      await pipeline(Readable.fromWeb(response.body), async function* (chunks) {
         for await (const chunk of chunks) {
           streamed += chunk.length;
           if (streamed > 24 * 1024 * 1024) throw new Error('CAMERA_ASSET_TOO_LARGE');

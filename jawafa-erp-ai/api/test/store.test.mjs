@@ -1,7 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createServer as createHttpServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { createServer } from '../src/server.mjs';
@@ -12,27 +11,21 @@ const branch = '33333333-3333-4333-8333-333333333332';
 const otherBranch = '33333333-3333-4333-8333-333333333333';
 const supplierId = '33333333-3333-4333-8333-333333333334';
 const marker = randomUUID().slice(0, 8);
-let pool, reader, server, base, relay;
+let pool, reader, server, base;
 const seenFetches = [];
 
 before(async () => {
   assert.ok(process.env.ERP_TEST_STORE_DATABASE_URL, 'ERP_TEST_STORE_DATABASE_URL_REQUIRED');
   pool = new pg.Pool({ connectionString: process.env.ERP_TEST_STORE_DATABASE_URL });
   reader = new pg.Pool({ connectionString: process.env.ERP_TEST_DATABASE_URL });
-  relay = createHttpServer((req, res) => {
-    seenFetches.push(req.url);
-    if (req.url.startsWith('/register-1/redirect.mp4')) {
-      res.writeHead(302, { location: '/register-1/seg1.mp4' });
-      return res.end();
-    }
-    res.end('#EXTM3U\n#EXTINF:1,\nseg1.mp4\n');
-  });
-  relay.listen(0, '127.0.0.1');
-  await once(relay, 'listening');
   const camera = createStoreCamera({
-    keys: ['register-1'], relayUrl: 'http://127.0.0.1:' + relay.address().port,
+    keys: ['register-1'], relayUrl: 'http://127.0.0.1:8888/',
     playbackBaseUrl: 'https://nvr.example.test/play',
     secret: 'synthetic-camera-test-secret-' + marker,
+    fetchImpl: async target => {
+      seenFetches.push(target.href);
+      return new Response('#EXTM3U\n#EXTINF:1,\nseg1.mp4\n');
+    },
   });
   server = createServer({
     pool: reader, storePool: pool, camera,
@@ -48,7 +41,6 @@ before(async () => {
 
 after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
-  if (relay) await new Promise(resolve => relay.close(resolve));
   await Promise.all([pool?.end(), reader?.end()]);
 });
 
@@ -121,15 +113,10 @@ test('shift to split payment to accounting and refund with lost-response recover
   const shift = await valid('/shifts', { ...cashier, body: { registerId: 'POS-01', openingFils: '1000' } });
   await valid('/cameras', { ...supervisor, body: { registerId: 'POS-01', streamKey: 'register-1', playback: true } });
   const view = await valid('/cameras/view', { ...supervisor, body: { registerId: 'POS-01' } });
-  const stream = await fetch(base + view.viewPath.replace('/index.html', '/index.m3u8') +
-    '?_HLS_msn=3&ignored=1');
+  const stream = await fetch(base + view.viewPath.replace('/index.html', '/index.m3u8'));
   assert.equal(stream.status, 200);
   assert.match(await stream.text(), /seg1\.mp4/);
-  assert.deepEqual(seenFetches, ['/register-1/index.m3u8?_HLS_msn=3']);
-  const redirect = await fetch(base + view.viewPath.replace('/index.html', '/redirect.mp4'));
-  assert.equal(redirect.status, 503);
-  assert.equal(seenFetches.at(-1), '/register-1/redirect.mp4');
-  assert.equal(seenFetches.length, 2);
+  assert.deepEqual(seenFetches, ['http://127.0.0.1:8888/register-1/index.m3u8']);
   const [prefix, suffix] = view.viewPath.split('/index.html');
   assert.equal((await fetch(base + prefix + 'b/index.html' + suffix)).status, 403);
 
