@@ -9,10 +9,10 @@
 ```powershell
 gh auth login --hostname github.com --web
 python tools/secrets/sync_secrets.py
-python tools/secrets/sync_secrets.py --apply
+python tools/secrets/sync_secrets.py --repo Amer-ai-store/Mohammad-Ahmed-Ghannam --apply
 ```
 
-الأمر الأول للأداة يفحص فقط. الأمر الثاني يطلب FOD_CLIENT_ID وFOD_CLIENT_SECRET بإدخال مخفي. القيم تأتي من حساب Fortify الحقيقي؛ رمز GitHub ليس بديلًا لها. الحساب المستخدم مع gh يحتاج صلاحية إدارة Secrets بالمستودعات المختارة. عند استخدام fine-grained PAT، اختر المستودعات المطلوبة وصلاحية repository Secrets: read/write؛ أدخله عبر تسجيل دخول gh وليس في الكود أو الدردشة.
+الأمر الأول للأداة يفحص مستودع Amer-ai-store/Mohammad-Ahmed-Ghannam فقط. الكتابة تتطلب تحديد --repo صراحةً. الأمر الثاني يطلب FOD_CLIENT_ID وFOD_CLIENT_SECRET بإدخال مخفي. القيم تأتي من حساب Fortify الحقيقي؛ رمز GitHub ليس بديلًا لها. الحساب المستخدم مع gh يحتاج صلاحية إدارة Secrets بالمستودعات المختارة. عند استخدام fine-grained PAT، اختر المستودعات المطلوبة وصلاحية repository Secrets: read/write؛ أدخله عبر تسجيل دخول gh وليس في الكود أو الدردشة.
 
 إضافة أكثر من مستودع:
 
@@ -26,7 +26,7 @@ python tools/secrets/sync_secrets.py --repo OWNER/REPO1 --repo OWNER/REPO2 --app
 
 ## التحقق النهائي
 
-نجاح الحفظ يثبت قبول API ووجود الأسماء فقط. أعد تشغيل Fortify من Actions وتحقق من نجاح تسجيل الدخول واكتمال الفحص؛ لا تعتبر اختبار الأداة أو ظهور الأسماء دليلًا على نجاح Fortify.
+نجاح الحفظ يثبت قبول API ووجود الأسماء فقط. إذا كنت تستخدم Fortify في مستودع آخر، أعد تشغيله من Actions وتحقق من نجاح تسجيل الدخول واكتمال الفحص؛ الفحص الحالي على main يستخدم Semgrep ولا يحتاج هذه الأسرار. لا تعتبر اختبار الأداة أو ظهور الأسماء دليلًا على نجاح Fortify.
 
 ```powershell
 python -m unittest discover -s tools/secrets -p "test_*.py"

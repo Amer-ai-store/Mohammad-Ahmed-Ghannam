@@ -5,6 +5,13 @@ from unittest.mock import patch
 import sync_secrets as s
 
 class SyncTests(unittest.TestCase):
+    def test_apply_requires_explicit_repo(self):
+        with patch.object(s.sys, 'argv', ['sync_secrets.py', '--apply']), patch.object(s, 'sync') as sync:
+            with self.assertRaises(SystemExit) as exc:
+                s.main()
+            self.assertEqual(exc.exception.code, 2)
+            sync.assert_not_called()
+
     def test_audit_never_prompts_or_writes(self):
         with patch.object(s, 'names_in', return_value=set()), patch.object(s.getpass, 'getpass') as prompt, patch.object(s, 'gh') as gh:
             s.sync(['owner/repo'], s.DEFAULT_NAMES)

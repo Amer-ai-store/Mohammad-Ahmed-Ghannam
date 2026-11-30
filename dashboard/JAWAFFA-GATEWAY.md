@@ -25,3 +25,7 @@ All endpoints return JSON and must use Cache-Control: no-store. If identity, net
 6. Record request IDs, UTC timestamps, response status, and reviewer sign-off.
 
 Until all gates pass, keep PR in draft and do not claim operational recovery.
+
+## Reconciliation with current main
+
+The public dashboard preserves the existing monitoring panels. The four GET controls are disabled by default; only a reviewed, exact HTTPS origin may be configured in jawaffa-control.js. A successful HTTP response alone is not operational evidence. No arbitrary gateway address or raw response body is displayed. The recovery button remains disabled (no POST implementation) until server-side authorization, CSRF protection and independent recovery evidence are available. Mock tests do not satisfy the live gates.

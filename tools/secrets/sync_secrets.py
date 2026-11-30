@@ -8,7 +8,7 @@ import subprocess
 import sys
 import warnings
 
-DEFAULT_REPO = 'Mohammadzxzx1991/Mohammad-Ahmed-Ghannam'
+DEFAULT_REPO = 'Amer-ai-store/Mohammad-Ahmed-Ghannam'
 DEFAULT_NAMES = ['FOD_CLIENT_ID', 'FOD_CLIENT_SECRET']
 
 
@@ -89,6 +89,8 @@ def main():
     parser.add_argument('--apply', action='store_true', help='Prompt once per secret and write to selected repositories')
     parser.add_argument('--overwrite', action='store_true', help='Allow replacing existing selected secrets')
     args = parser.parse_args()
+    if args.apply and not args.repo:
+        parser.error('--apply requires an explicit --repo OWNER/REPO')
     try:
         sync(list(dict.fromkeys(args.repo or [DEFAULT_REPO])),
              list(dict.fromkeys(args.secret or DEFAULT_NAMES)), args.apply, args.overwrite)
