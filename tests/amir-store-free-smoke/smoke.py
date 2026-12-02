@@ -8,7 +8,7 @@ import asyncio
 import os
 from urllib.parse import urlparse
 
-from playwright.async_api import async_playwright
+from playwright.async_api import async_playwright, expect
 
 BASE = os.environ.get("STORE_BASE_URL", "https://amir-ai-store.vercel.app").rstrip("/")
 assert urlparse(BASE).scheme == "https", "Only HTTPS targets are supported"
@@ -43,6 +43,13 @@ async def main():
             skip = page.locator("#skipOwnerLogin")
             assert await skip.count() == 1, "Owner skip button not present"
             assert await skip.get_attribute("href") == "/", "Owner skip destination is not public store"
+            # The public return link may be inside the collapsed legacy sign-in
+            # section. Open the disclosure like a visitor, not the owner session.
+            if not await skip.is_visible():
+                legacy_gate = page.locator("#ownerLegacyGate").filter(has=page.locator("#skipOwnerLogin"))
+                await expect(legacy_gate).to_have_count(1)
+                await legacy_gate.locator(":scope > summary").click()
+            await expect(skip).to_be_visible()
             await skip.click()
             await page.wait_for_url(BASE + "/", timeout=30000)
             assert "Amir AI Store" in await page.title(), "Owner skip did not return to public site"
