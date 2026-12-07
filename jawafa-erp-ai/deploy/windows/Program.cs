@@ -28,14 +28,16 @@ internal static class Program
     private record UpdateState(string Current, string? Previous, string? Staged, string? Rejected = null);
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        if (args.Length != 0 && (args.Length != 1 || args[0] != "--check-update")) return 1;
+        var checkOnly = args.Length == 1;
         // Mutex is released on the same thread that acquired it.
         using var instance = new Mutex(true, "Local\\Jawafa.Erp.Launcher", out var ownsInstance);
-        if (!ownsInstance) return 0;
+        if (!ownsInstance) return checkOnly ? 2 : 0;
         try
         {
-            return Run().GetAwaiter().GetResult();
+            return Run(checkOnly).GetAwaiter().GetResult();
         }
         catch
         {
@@ -47,15 +49,20 @@ internal static class Program
         }
     }
 
-    private static async Task<int> Run()
+    private static async Task<int> Run(bool checkOnly)
     {
         using var configStream = Assembly.GetExecutingAssembly()
             .GetManifestResourceStream("jawafa-update.json") ?? throw new InvalidDataException();
         var config = JsonSerializer.Deserialize<Config>(configStream, JsonOptions) ?? throw new InvalidDataException();
         var manifest = new Uri(config.ManifestUrl);
-        if (manifest.Scheme != Uri.UriSchemeHttps || manifest.UserInfo.Length != 0 || manifest.Fragment.Length != 0)
+        if (manifest.Scheme != Uri.UriSchemeHttps || manifest.UserInfo.Length != 0 || manifest.Fragment.Length != 0 || manifest.Query.Length != 0)
             return 1;
         using var publisher = new X509Certificate2(Convert.FromBase64String(config.PublisherCertificate));
+        if (checkOnly)
+        {
+            // Never switch binaries, close a register or start another client here.
+            return await PrepareUpdate(config, publisher, manifest, ReadState(config.InstalledVersion));
+        }
         if (RunningApp()) return 0;
 
         var state = ReadState(config.InstalledVersion);
@@ -203,7 +210,7 @@ internal static class Program
         }
     }
 
-    private static async Task PrepareUpdate(Config config, X509Certificate2 publisher, Uri manifest, UpdateState state)
+    private static async Task<int> PrepareUpdate(Config config, X509Certificate2 publisher, Uri manifest, UpdateState state)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         using var response = await Http.GetAsync(manifest, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
@@ -213,19 +220,23 @@ internal static class Program
         var raw = Convert.FromBase64String(envelope.Payload);
         using var signer = publisher.GetRSAPublicKey() ?? throw new InvalidDataException();
         if (!signer.VerifyData(raw, Convert.FromBase64String(envelope.Signature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
-            return;
+            throw new InvalidDataException();
         var release = JsonSerializer.Deserialize<Release>(raw, JsonOptions) ?? throw new InvalidDataException();
-        if (state.Rejected == release.Version || !IsNewer(release.Version, state.Current) || IsNewer(config.InstalledVersion, release.Version) ||
+        if (state.Rejected == release.Version || !VersionId(release.Version) || IsNewer(state.Current, release.Version) || IsNewer(config.InstalledVersion, release.Version) ||
             release.Size < 1 || release.Size > MaxArchiveBytes ||
             !Regex.IsMatch(release.Sha256, @"\A[a-fA-F0-9]{64}\z") ||
             !Regex.IsMatch(release.Archive, @"\Ajawafa-windows-[0-9.]+\.zip\z"))
-            return;
+            throw new InvalidDataException();
+        if (!string.Equals(release.Archive, $"jawafa-windows-{release.Version}.zip", StringComparison.Ordinal))
+            throw new InvalidDataException();
+        if (!IsNewer(release.Version, state.Current)) return 0;
 
         var existing = Path.Combine(Versions, release.Version);
         if (Directory.Exists(existing))
         {
-            if (SignedApp(release.Version, publisher)) WriteState(state with { Staged = release.Version });
-            return;
+            if (!SignedApp(release.Version, publisher)) throw new InvalidDataException();
+            WriteState(state with { Staged = release.Version });
+            return 10;
         }
         Directory.CreateDirectory(Versions);
         var temporary = Path.Combine(Root, ".update-" + Guid.NewGuid().ToString("N"));
@@ -267,6 +278,7 @@ internal static class Program
         {
             Directory.Delete(temporary, recursive: true);
         }
+        return 10;
     }
 
     private static async Task<byte[]> ReadLimited(Stream stream, int limit, CancellationToken cancellation)

@@ -1,4 +1,5 @@
 import { StoreService } from './store-service.mjs';
+import { addManualCatalogItem } from './store-manual-catalog.mjs';
 import { StoreError, assertStore, digest, id, label } from './store-values.mjs';
 
 const SALE = ['clerk', 'supervisor'];
@@ -11,6 +12,7 @@ const VIEW_CAMERA = ['supervisor', 'auditor'];
 const routes = [
   ['GET', '/catalog', READ_STORE, (s, { params }) => s.catalog(params)],
   ['GET', '/catalog/prices', READ_FINANCE, async s => ({ items: await s.priceHistory() })],
+  ['POST', '/catalog/items', SUPERVISOR, (s, { body }) => addManualCatalogItem(s, body)],
   ['POST', '/catalog/prices', SUPERVISOR, (s, { body }) => s.updatePrice(body)],
   ['GET', '/registers', READ_STORE, async (s, { camera }) => ({ items: (await s.registers()).map(row => ({
     register_id: row.register_id, scale_profile: row.scale_profile,
@@ -19,6 +21,8 @@ const routes = [
   ['GET', '/shifts', READ_STORE, async s => ({ items: await s.shifts() })],
   ['POST', '/shifts', SALE, (s, { body }) => s.openShift(body)],
   ['POST', /^\/shifts\/([^/]+)\/close$/, SUPERVISOR, (s, { resource, body }) => s.closeShift(resource, body)],
+  ['GET', '/business-days', READ_FINANCE, async (s, { params }) => ({ items: await s.businessDaySeals(params) })],
+  ['POST', '/business-days/seal', SUPERVISOR, (s, { body }) => s.sealBusinessDay(body)],
   ['GET', '/documents', READ_STORE, async (s, { params }) => ({ items: await s.listDocuments(params.get('kind')) })],
   ['GET', /^\/documents\/([^/]+)$/, READ_STORE, (s, { resource }) => s.getDocument(resource)],
   ['POST', '/sales', SALE, (s, { body }) => s.quote(body)],
@@ -103,7 +107,7 @@ export async function handleStore({ req, url, pool, verifyToken, camera, send })
     const requestKey = write ? id(req.headers['idempotency-key'], 'IDEMPOTENCY_KEY') : null;
     const body = write ? await readJson(req) : null;
     db = await pool.connect();
-    await db.query(write ? 'BEGIN' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    await db.query(write ? 'BEGIN ISOLATION LEVEL READ COMMITTED' : 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await db.query("SELECT set_config('erp.tenant_id',$1,true),set_config('erp.branch_id',$2,true)", [tenant, branch ?? '']);
     const membership = (await db.query(
       'SELECT erp_role FROM erp.api_memberships WHERE tenant_id=$1 AND oidc_subject=$2 AND is_active', [tenant, subject],
@@ -138,7 +142,9 @@ export async function handleStore({ req, url, pool, verifyToken, camera, send })
 
     // Always take the branch lock before reading mutable availability.
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [tenant + '/' + branch]);
-    if (['/sales','/catalog/prices','/purchases','/opening'].includes(path)) {
+    if (path === '/catalog/items') {
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['catalog/' + tenant]);
+    } else if (['/sales','/catalog/prices','/purchases','/opening'].includes(path)) {
       // Serialize price selection with activation of the legacy catalog snapshot.
       await db.query('SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))', ['catalog/' + tenant]);
     }
@@ -162,8 +168,14 @@ export async function handleStore({ req, url, pool, verifyToken, camera, send })
     return send(200, result);
   } catch (error) {
     if (error instanceof StoreError) return send(error.status, { error: error.message });
+    if (error.code === 'P0001' && [
+      'BUSINESS_DAY_SEALED', 'BUSINESS_DAY_NOT_ENDED', 'BUSINESS_DAY_HAS_OPEN_SHIFTS',
+      'SHIFT_CLOSED', 'SHIFT_PREVIOUS_BUSINESS_DAY', 'SHIFT_HAS_PENDING_CHECKOUTS',
+      'REGISTER_HAS_OPEN_SHIFT', 'STORE_POSTING_WRONG_BUSINESS_DAY', 'DOCUMENT_IS_FINAL',
+    ].includes(error.message)) return send(409, { error: error.message });
     if (error.code === '23505') {
       const conflict = error.constraint === 'store_payment_ext_reference' ? 'PAYMENT_REFERENCE_ALREADY_USED'
+        : error.constraint === 'store_business_day_seals_pkey' ? 'BUSINESS_DAY_SEALED'
         : error.constraint?.startsWith('purchase_invoices_') ? 'SUPPLIER_INVOICE_ALREADY_RECORDED'
         : 'DUPLICATE_RECORD';
       return send(409, { error: conflict });

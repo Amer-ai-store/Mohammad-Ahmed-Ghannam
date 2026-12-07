@@ -18,6 +18,7 @@ void main() {
     );
     final token = 'header.$claims.signature';
     final authorization = Completer<void>();
+    var reportReads = 0;
     final gateway = StoreGateway(
       Uri.parse('https://erp.example.test'),
       '33333333-3333-4333-8333-333333333331',
@@ -58,6 +59,7 @@ void main() {
           _ => throw StateError('unexpected request'),
         };
         if (request.url.path.endsWith('/reports')) {
+          reportReads++;
           expect(request.headers['authorization'], 'Bearer $token');
           expect(request.headers['x-erp-branch-id'], branch);
         }
@@ -106,5 +108,16 @@ void main() {
     expect(find.text('فرع الاختبار'), findsOneWidget);
     expect(find.text('صافي المبيعات'), findsOneWidget);
     expect(find.text('1.800 د.أ'), findsWidgets);
+    await tester.tap(find.text('الوضع النهاري'));
+    await tester.pump();
+    expect(find.text('الوضع الليلي'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const Key('store_update')));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    });
+    await tester.pumpAndSettle();
+    expect(reportReads, 2);
+    expect(find.textContaining('تم تحديث البيانات.'), findsOneWidget);
+    expect(find.textContaining('تعذّر تأكيد إصدار البرنامج.'), findsOneWidget);
   });
 }

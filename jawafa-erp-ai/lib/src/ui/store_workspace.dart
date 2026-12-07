@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../network/store_gateway.dart';
+import '../network/store_release.dart';
+import '../network/store_scanning.dart';
 import '../network/store_scale_platform.dart';
 
 enum StoreArea { sales, catalog, accounting, reports }
@@ -50,10 +52,22 @@ String _errorText(Object error) => switch (error) {
       'مجموع وسائل الدفع يجب أن يساوي إجمالي الفاتورة.',
     'PAYMENT_REFERENCE_ALREADY_USED' => 'هذا المرجع مسجّل في التسويات من قبل.',
     'EXTERNAL_CONFIRMATION_REQUIRED' => 'أكد التحصيل الخارجي بعد مراجعته.',
+    'BUSINESS_DAY_NOT_ENDED' =>
+      'لا يمكن اعتماد إغلاق اليوم قبل الساعة 01:00 بتوقيت عمّان.',
+    'BUSINESS_DAY_HAS_OPEN_SHIFTS' =>
+      'أغلق جميع الورديات المفتوحة حتى هذا اليوم أولًا.',
+    'BUSINESS_DAY_SEALED' =>
+      'اليوم مقفل نهائيًا. سجّل المعالجة بسند مستقل في يوم مفتوح.',
+    'SHIFT_PREVIOUS_BUSINESS_DAY' =>
+      'الوردية تخص يومًا سابقًا. اطلب إغلاقها قبل البيع.',
+    'MANUAL_ITEM_CODE_PREFIX_REQUIRED' => 'استخدم رمز صنف جديدًا يبدأ بـ JW-.',
+    'FAMILY_NOT_FOUND' => 'رمز العائلة غير موجود في الكتالوج.',
+    'DUPLICATE_RECORD' => 'الرمز أو الباركود مستخدم بالفعل.',
     'SHIFT_HAS_PENDING_CHECKOUTS' =>
       'أكمل الفواتير المثبتة أو ألغِها قبل إغلاق الوردية.',
     'INDEPENDENT_APPROVER_REQUIRED' => 'يلزم اعتماد من مستخدم آخر.',
     'UNBALANCED_JOURNAL' => 'يجب أن يتساوى المدين والدائن.',
+    'BARCODE_NOT_UNIQUE' || 'SCALE_CODE_NOT_UNIQUE' => 'لم يتم التحقق من الرمز أو إعداد الميزان. استخدم البحث وأكد الصنف والكمية.',
     'INVALID_DECIMAL' => 'اكتب رقمًا صحيحًا أو عددًا عشريًا حتى ثلاث خانات.',
     'UNAUTHENTICATED' ||
     'DEVICE_SESSION_EXPIRED' => 'انتهت الجلسة. سجّل الدخول مجددًا.',
@@ -66,6 +80,48 @@ String _errorText(Object error) => switch (error) {
   },
   _ => 'تعذّرت العملية. راجع البيانات والاتصال.',
 };
+
+Future<String> _refreshMessages(
+  StoreGateway api,
+  Future<void> Function() sync, {
+  required bool Function() mayOpenUpdate,
+  required bool Function() stillMounted,
+}) async {
+  final outcome = await refreshStore(
+    sync: sync,
+    check: () => checkStoreRelease(api.origin),
+  );
+  final result = outcome.release;
+  final data = outcome.dataError == null
+      ? 'تم تحديث البيانات.'
+      : 'البيانات: ${_errorText(outcome.dataError!)}';
+  switch (result.state) {
+    case StoreReleaseState.current:
+      return '$data الإصدار الحالي محدث.';
+    case StoreReleaseState.staged:
+      return '$data التحديث الموقّع جاهز لفتح التطبيق مرة أخرى بعد حفظ عملك.';
+    case StoreReleaseState.available:
+      if (!stillMounted() || !mayOpenUpdate() || outcome.dataError != null) {
+        return '$data إصدار جديد متاح. أعد التحديث بعد إنهاء العملية الجارية.';
+      }
+      var opened = false;
+      try {
+        if (await api.pendingPayment() != null) {
+          return '$data إصدار جديد متاح. أكمل التحصيل المعلّق أولًا.';
+        }
+        if (stillMounted()) {
+          opened = await openStoreUpdate(api.origin, result.version!);
+        }
+      } catch (_) {
+        // Do not hide a successful data refresh if update handoff fails.
+      }
+      return opened
+          ? '$data فُتح تحديث الإصدار؛ أكمل التثبيت إذا طلب النظام.'
+          : '$data الإصدار الجديد متاح، لكن تعذّر فتحه.';
+    case StoreReleaseState.unavailable:
+      return '$data تعذّر تأكيد إصدار البرنامج.';
+  }
+}
 
 class StoreWorkspace extends StatefulWidget {
   final StoreGateway gateway;
@@ -83,6 +139,7 @@ class _StoreWorkspaceState extends State<StoreWorkspace> {
   Timer? pollTimer;
   String? error;
   bool busy = false;
+  bool dayMode = false;
 
   @override
   void initState() {
@@ -160,7 +217,19 @@ class _StoreWorkspaceState extends State<StoreWorkspace> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Theme(
+    data: dayMode
+        ? ThemeData(
+            useMaterial3: true,
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: const Color(0xFF147F67),
+            ),
+          )
+        : Theme.of(context),
+    child: Builder(builder: _buildSurface),
+  );
+
+  Widget _buildSurface(BuildContext context) {
     final waiting = login;
     if (!api.isSignedIn) {
       return ListView(
@@ -224,6 +293,11 @@ class _StoreWorkspaceState extends State<StoreWorkspace> {
                       .toList(),
                   onChanged: (value) => setState(() => api.branch = value),
                 ),
+              OutlinedButton.icon(
+                onPressed: () => setState(() => dayMode = !dayMode),
+                icon: Icon(dayMode ? Icons.dark_mode : Icons.light_mode),
+                label: Text(dayMode ? 'الوضع الليلي' : 'الوضع النهاري'),
+              ),
               TextButton(
                 onPressed: () => setState(() {
                   api.logout();
@@ -414,6 +488,7 @@ class _StoreSales extends StatefulWidget {
 class _StoreSalesState extends State<_StoreSales> {
   StoreGateway get api => widget.api;
   final search = TextEditingController();
+  final scanField = TextEditingController();
   final scale = StoreScalePort();
   List<StoreRecord> items = [];
   List<StoreRecord> registers = [];
@@ -458,6 +533,7 @@ class _StoreSalesState extends State<_StoreSales> {
     unawaited(scaleSubscription?.cancel());
     scale.close();
     search.dispose();
+    scanField.dispose();
     super.dispose();
   }
 
@@ -502,6 +578,21 @@ class _StoreSalesState extends State<_StoreSales> {
     });
   }
 
+  Future<void> refreshFromButton() async {
+    final message = await _refreshMessages(
+      api,
+      refresh,
+      mayOpenUpdate: () =>
+          !canSell &&
+          activeShift == null &&
+          cart.isEmpty &&
+          quote == null &&
+          !pendingPayment,
+      stillMounted: () => mounted,
+    );
+    if (mounted) setState(() => status = message);
+  }
+
   Future<void> refresh() async {
     registers = records((await api.get('/registers'))['items']);
     register ??= registers.firstOrNull?['register_id'] as String?;
@@ -537,6 +628,54 @@ class _StoreSalesState extends State<_StoreSales> {
         'description': unit['description'],
       }),
     );
+  }
+
+  Future<void> scanBarcode(String raw) async {
+    if (activeShift == null || quote != null || pendingPayment) return;
+    final barcode = raw.trim();
+    if (barcode.isEmpty || barcode.length > 80) {
+      throw const StoreApiError('INVALID_BARCODE');
+    }
+    final matches = (await lookup(barcode))
+        .where(
+          (unit) => records(unit['keys'])
+              .any((key) => key['kind'] == 'barcode' && key['code'] == barcode),
+        )
+        .toList();
+    if (matches.length == 1) {
+      add(matches.single, '1000');
+      scanField.clear();
+      return;
+    }
+    // The physical register must explicitly opt in; never guess a new scale
+    // protocol or substitute a weight where the unit isn't verified as kg.
+    const mappedRegister = String.fromEnvironment('ERP_SA301_REGISTER');
+    final label = verifiedSa301Label(barcode);
+    if (matches.isNotEmpty ||
+        mappedRegister.isEmpty ||
+        register != mappedRegister ||
+        label == null) {
+      throw const StoreApiError('BARCODE_NOT_UNIQUE');
+    }
+    final (plu, weight) = label;
+    final units = (await lookup(plu))
+        .where(
+          (unit) =>
+              [
+                'kg',
+                'كيلو',
+                'كغ',
+              ].contains('${unit['unit_code']}'.toLowerCase()) &&
+              records(unit['keys']).any(
+                (key) =>
+                    key['kind'] == 'plu' &&
+                    int.tryParse('${key['code']}') == int.parse(plu),
+              ),
+        )
+        .toList();
+    if (units.length != 1) throw const StoreApiError('SCALE_CODE_NOT_UNIQUE');
+    add(units.single, weight);
+    scanField.clear();
   }
 
   Future<void> addManually(StoreRecord unit) async {
@@ -578,9 +717,8 @@ class _StoreSalesState extends State<_StoreSales> {
     scaleBuffer = parts.removeLast();
     final frame = parts.where((part) => part.trim().isNotEmpty).lastOrNull;
     if (frame == null) return;
-    final match = RegExp(
-      r'^([^:]{1,80}):\s*([0-9]{1,12}(?:\.[0-9]{1,3})?)$',
-    ).firstMatch(frame.trim());
+    final match = RegExp(r'^([^:]{1,80}):\s*([0-9]{1,12}(?:\.[0-9]{1,3})?)$')
+        .firstMatch(frame.trim());
     if (match == null || !mounted) return;
     setState(() => _reading = (match[1]!.trim(), milli(match[2]!)));
   }
@@ -617,6 +755,43 @@ class _StoreSalesState extends State<_StoreSales> {
       'priceFils': milli(result['price'] as String),
     });
     await loadCatalog();
+  }
+
+  Future<void> addCatalogItem() async {
+    final result = await _form(context, 'إضافة صنف إلى كتالوج جوافة', [
+      ('item', 'رمز صنف يبدأ بـ JW-', 'JW-'),
+      ('family', 'رمز عائلة موجودة', ''),
+      ('description', 'وصف الصنف', ''),
+      ('unit', 'الوحدة: KG أو PCS', ''),
+      ('price', 'السعر بالدينار', ''),
+      ('tax', 'الضريبة %', ''),
+      ('included', 'السعر يشمل الضريبة؟ نعم أو لا', ''),
+      ('barcode', 'باركود اختياري؛ اكتب - إن لم يتوفر', '-'),
+    ]);
+    if (result == null) return;
+    final included = result['included'];
+    if (included != 'نعم' && included != 'لا') {
+      throw const StoreApiError('INVALID_TAX');
+    }
+    final taxMilli = BigInt.parse(milli(result['tax'] as String));
+    if (taxMilli % BigInt.from(10) != BigInt.zero ||
+        taxMilli < BigInt.zero ||
+        taxMilli > BigInt.from(100000)) {
+      throw const StoreApiError('INVALID_TAX');
+    }
+    await api.post('/catalog/items', {
+      'itemCode': (result['item'] as String).trim().toUpperCase(),
+      'familyCode': result['family'],
+      'description': result['description'],
+      'unit': (result['unit'] as String).trim().toUpperCase(),
+      'priceFils': milli(result['price'] as String),
+      'taxBps': (taxMilli ~/ BigInt.from(10)).toString(),
+      'taxIncluded': included == 'نعم',
+      if (result['barcode'] != '-') 'barcode': result['barcode'],
+    });
+    await loadCatalog();
+    if (mounted)
+      setState(() => status = 'أضيف الصنف إلى كتالوج جوافة المشترك.');
   }
 
   Future<void> priceHistory() async {
@@ -788,12 +963,9 @@ class _StoreSalesState extends State<_StoreSales> {
   }
 
   Future<void> cancelQuote() async {
-    final result = await _form(
-      context,
-      'إلغاء فاتورة مثبتة',
-      [('reason', 'السبب', '')],
-      confirmLabel: 'أؤكد أنه لم يُحصّل أي مبلغ لهذه الفاتورة.',
-    );
+    final result = await _form(context, 'إلغاء فاتورة مثبتة', [
+      ('reason', 'السبب', ''),
+    ], confirmLabel: 'أؤكد أنه لم يُحصّل أي مبلغ لهذه الفاتورة.');
     if (result == null) return;
     await api.post('/documents/${quote!['documentId']}/cancel', {
       'reason': result['reason'],
@@ -834,8 +1006,7 @@ class _StoreSalesState extends State<_StoreSales> {
       choices: {
         'stream': {for (final stream in streams) stream: stream},
       },
-      guidance:
-          'المشاهدة متاحة عبر زر البث. لتفعيل الرجوع إلى التسجيل، اختر «نعم» في الخطوة التالية.',
+      guidance: 'المشاهدة متاحة عبر زر البث. لتفعيل الرجوع إلى التسجيل، اختر «نعم» في الخطوة التالية.',
     );
     if (result == null || !mounted) return;
     final playback = await _form(
@@ -935,6 +1106,12 @@ class _StoreSalesState extends State<_StoreSales> {
                     unawaited(perform(loadCatalog));
                   },
           ),
+        if (widget.catalogOnly && supervisor)
+          OutlinedButton.icon(
+            onPressed: busy ? null : () => perform(addCatalogItem),
+            icon: const Icon(Icons.add_box_outlined),
+            label: const Text('إضافة صنف'),
+          ),
         if (widget.catalogOnly &&
             ['supervisor', 'auditor', 'accountant'].contains(api.role))
           Align(
@@ -944,15 +1121,17 @@ class _StoreSalesState extends State<_StoreSales> {
               child: const Text('سجل الأسعار'),
             ),
           ),
+        OutlinedButton.icon(
+          key: const Key('store_update'),
+          onPressed: busy ? null : () => perform(refreshFromButton),
+          icon: const Icon(Icons.refresh),
+          label: const Text('تحديث'),
+        ),
         if (!widget.catalogOnly)
           Wrap(
             spacing: 8,
             runSpacing: 6,
             children: [
-              OutlinedButton(
-                onPressed: busy ? null : () => perform(refresh),
-                child: const Text('تحديث'),
-              ),
               if (canSell && activeShift == null)
                 FilledButton(
                   onPressed: busy || register == null
@@ -1040,6 +1219,22 @@ class _StoreSalesState extends State<_StoreSales> {
             child: const Text('تثبيت الإجمالي قبل التحصيل'),
           ),
         ],
+        if (!widget.catalogOnly && canSell)
+          TextField(
+            key: const Key('store_barcode'),
+            controller: scanField,
+            enabled:
+                !busy &&
+                activeShift != null &&
+                quote == null &&
+                !pendingPayment,
+            textInputAction: TextInputAction.go,
+            decoration: const InputDecoration(
+              labelText: 'مسح باركود الصنف أو ليبل الميزان',
+              prefixIcon: Icon(Icons.qr_code_scanner),
+            ),
+            onSubmitted: (value) => perform(() => scanBarcode(value)),
+          ),
         TextField(
           controller: search,
           decoration: InputDecoration(
@@ -1163,6 +1358,16 @@ class _StoreFinanceState extends State<_StoreFinance> {
     }
   }
 
+  Future<void> refreshFromButton() async {
+    final message = await _refreshMessages(
+      api,
+      refresh,
+      mayOpenUpdate: () => true,
+      stillMounted: () => mounted,
+    );
+    if (mounted) setState(() => status = message);
+  }
+
   Future<void> refresh() async {
     if (widget.reportsOnly) {
       final result = await api.get('/reports');
@@ -1172,6 +1377,23 @@ class _StoreFinanceState extends State<_StoreFinance> {
         if (filter != null) 'kind': filter!,
       });
       if (mounted) setState(() => documents = records(result['items']));
+    }
+  }
+
+  Future<void> sealBusinessDay() async {
+    final result = await _form(context, 'إغلاق يوم العمل نهائيًا', [
+      ('businessDate', 'تاريخ يوم العمل YYYY-MM-DD', ''),
+      ('confirmation', 'اكتب «إغلاق» لتأكيد عدم إمكانية تعديل يوم العمل', ''),
+    ]);
+    if (result == null || result['confirmation'] != 'إغلاق') return;
+    final receipt = await api.post('/business-days/seal', {
+      'businessDate': result['businessDate'],
+    });
+    if (mounted) {
+      setState(
+        () => status =
+            'تثبّت يوم ${receipt['businessDate']} · الورديات ${receipt['shiftCount']}.',
+      );
     }
   }
 
@@ -1427,6 +1649,17 @@ class _StoreFinanceState extends State<_StoreFinance> {
       children: [
         if (busy) const LinearProgressIndicator(),
         if (status != null) Text(status!, semanticsLabel: status),
+        OutlinedButton.icon(
+          key: const Key('store_update'),
+          onPressed: busy ? null : () => perform(refreshFromButton),
+          icon: const Icon(Icons.refresh),
+          label: const Text('تحديث'),
+        ),
+        if (widget.reportsOnly && api.role == 'supervisor')
+          OutlinedButton(
+            onPressed: busy ? null : () => perform(sealBusinessDay),
+            child: const Text('إغلاق يوم العمل'),
+          ),
         if (widget.reportsOnly) ...[
           Align(
             alignment: AlignmentDirectional.centerStart,

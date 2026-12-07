@@ -4,6 +4,8 @@
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
 	}
+	@uncached path / /index.html /flutter_bootstrap.js /main.dart.js /flutter_service_worker.js /releases/jawafa-clients.json /releases/windows-x64.json
+	header @uncached Cache-Control "no-store"
 	@gateway path /v1/* /health/live
 	handle @gateway {
 		reverse_proxy 127.0.0.1:8721

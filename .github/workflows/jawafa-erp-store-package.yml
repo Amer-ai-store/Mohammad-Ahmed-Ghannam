@@ -40,13 +40,13 @@ jobs:
           channel: stable
           cache: true
       - run: |
-          if ($env:RELEASE_VERSION -notmatch '^[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}$' -or
+          if ($env:RELEASE_VERSION -notmatch '^(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})$' -or
               $env:ERP_BASE_URL -notmatch '^https://[^/]+/?$' -or
               $env:ERP_TENANT_ID -notmatch '^[a-fA-F0-9-]{36}$') { throw 'Invalid release configuration.' }
           flutter create . --project-name jawafa_erp_ai --org ai.jawafa --platforms=windows
           flutter analyze
           flutter test
-          flutter build windows --release "--build-name=$env:RELEASE_VERSION" "--dart-define=ERP_BASE_URL=$env:ERP_BASE_URL" "--dart-define=ERP_TENANT_ID=$env:ERP_TENANT_ID"
+          flutter build windows --release "--build-name=$env:RELEASE_VERSION" "--dart-define=ERP_BASE_URL=$env:ERP_BASE_URL" "--dart-define=ERP_TENANT_ID=$env:ERP_TENANT_ID" "--dart-define=ERP_RELEASE_VERSION=$env:RELEASE_VERSION"
       - name: Create signed setup and update manifest
         env:
           ERP_WINDOWS_PFX_BASE64: ${{ secrets.ERP_WINDOWS_PFX_BASE64 }}
@@ -97,7 +97,7 @@ jobs:
           channel: stable
           cache: true
       - run: |
-          [[ "$RELEASE_VERSION" =~ ^[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}$ ]]
+          [[ "$RELEASE_VERSION" =~ ^(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})$ ]]
           [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]{0,8}$ ]]
           [[ "$ERP_BASE_URL" =~ ^https://[^/]+/?$ ]]
           [[ "$ERP_TENANT_ID" =~ ^[a-fA-F0-9-]{36}$ ]]
@@ -120,7 +120,7 @@ jobs:
           trap 'rm -f "$RUNNER_TEMP/jawafa-erp-upload.jks"' EXIT
           python3 deploy/android/prepare-signing.py
           export JAWAFA_ERP_KEYSTORE="$RUNNER_TEMP/jawafa-erp-upload.jks"
-          flutter build apk --release --build-name="$RELEASE_VERSION" --build-number="$BUILD_NUMBER" --dart-define="ERP_BASE_URL=$ERP_BASE_URL" --dart-define="ERP_TENANT_ID=$ERP_TENANT_ID"
+          flutter build apk --release --build-name="$RELEASE_VERSION" --build-number="$BUILD_NUMBER" --dart-define="ERP_BASE_URL=$ERP_BASE_URL" --dart-define="ERP_TENANT_ID=$ERP_TENANT_ID" --dart-define="ERP_RELEASE_VERSION=$RELEASE_VERSION"
           apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
           [[ "$ERP_ANDROID_SIGNER_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]
           signer=$("$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | awk '/Signer #1 certificate SHA-256 digest/ {print $NF}')
@@ -128,14 +128,16 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/Jawafa-ERP.apk"
           (cd "$RUNNER_TEMP" && sha256sum Jawafa-ERP.apk > Jawafa-ERP.apk.sha256)
       - name: Build private browser application
-        run: flutter build web --release --dart-define="ERP_BASE_URL=$ERP_BASE_URL" --dart-define="ERP_TENANT_ID=$ERP_TENANT_ID"
+        run: flutter build web --release --dart-define="ERP_BASE_URL=$ERP_BASE_URL" --dart-define="ERP_TENANT_ID=$ERP_TENANT_ID" --dart-define="ERP_RELEASE_VERSION=$RELEASE_VERSION"
       - name: Seal the Android and web releases for the private recipient
         env:
           ERP_RELEASE_RECIPIENT_CERT_PEM: ${{ secrets.ERP_RELEASE_RECIPIENT_CERT_PEM }}
           ERP_RELEASE_RECIPIENT_SHA256: ${{ vars.ERP_RELEASE_RECIPIENT_SHA256 }}
         run: |
           cp -a build/web "$RUNNER_TEMP/jawafa-web"
-          tar -czf "$RUNNER_TEMP/jawafa-mobile.tar.gz" -C "$RUNNER_TEMP" Jawafa-ERP.apk Jawafa-ERP.apk.sha256 jawafa-web
+          cp "$RUNNER_TEMP/Jawafa-ERP.apk" "$RUNNER_TEMP/Jawafa-ERP-$RELEASE_VERSION.apk"
+          node -e 'const fs=require("node:fs"); const version=process.env.RELEASE_VERSION; fs.writeFileSync(process.env.RUNNER_TEMP+"/jawafa-clients.json",JSON.stringify({schema:1,android:version,web:version}))'
+          tar -czf "$RUNNER_TEMP/jawafa-mobile.tar.gz" -C "$RUNNER_TEMP" Jawafa-ERP.apk Jawafa-ERP.apk.sha256 "Jawafa-ERP-$RELEASE_VERSION.apk" jawafa-clients.json jawafa-web
           node deploy/seal-release.mjs "$RUNNER_TEMP/jawafa-mobile.tar.gz" "$RUNNER_TEMP/Jawafa-Mobile.cms"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
