@@ -49,12 +49,20 @@ export function divideRounded(value, denominator) {
   return (value + denominator / 2n) / denominator;
 }
 
+const storeDayFormat = new Intl.DateTimeFormat('en', {
+  timeZone: 'Asia/Amman', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', hourCycle: 'h23',
+});
 export function businessDate(now = new Date()) {
-  const parts = new Intl.DateTimeFormat('en', {
-    timeZone: 'Asia/Amman', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(now);
+  const parts = storeDayFormat.formatToParts(now);
   const get = type => parts.find(part => part.type === type).value;
-  return [get('year'), get('month'), get('day')].join('-');
+  const date = [get('year'), get('month'), get('day')].join('-');
+  // The civil hour 00:00–00:59 Amman belongs to the preceding trading day.
+  // Do civil-date arithmetic without relying on the host's timezone.
+  if (get('hour') !== '00') return date;
+  const previous = new Date(date + 'T00:00:00Z');
+  previous.setUTCDate(previous.getUTCDate() - 1);
+  return previous.toISOString().slice(0, 10);
 }
 
 function canonical(value) {

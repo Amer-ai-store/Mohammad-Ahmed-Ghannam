@@ -62,6 +62,10 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/migrations/0006_personnel_permissions_settings.sql
           psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/migrations/0007_independent_item_movement_events.sql
           psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/migrations/0008_store_operations.sql
+          psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/tests/store_ledger_backfill_seed_ci.sql
+          psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/migrations/0009_store_ledger_seals.sql
+          psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/migrations/0010_store_manual_catalog.sql
+          psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/backend/tests/store_ledger_seals_ci.sql
           psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/api/test/ci_seed.sql
           psql -X -v ON_ERROR_STOP=1 -f jawafa-erp-ai/api/test/store_seed.sql
       - name: Install pinned API dependencies

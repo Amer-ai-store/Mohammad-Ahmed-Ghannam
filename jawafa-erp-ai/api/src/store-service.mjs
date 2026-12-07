@@ -93,7 +93,7 @@ export class StoreService {
 
   async effectiveUnit(itemCode, unitCode) {
     const found = await this.first(
-      `SELECT i.description,(i.active AND u.active) AS active,u.base_milliunits_per_unit,u.tax_bps,u.tax_included,
+      `SELECT i.description,i.family_code,(i.active AND u.active) AS active,u.base_milliunits_per_unit,u.tax_bps,u.tax_included,
               coalesce(p.price_fils,u.source_price_fils) AS price_fils
         FROM erp.store_items i JOIN erp.store_units u USING (tenant_id,item_code)
         LEFT JOIN LATERAL (
@@ -204,6 +204,31 @@ export class StoreService {
     return { shiftId, reconciliation };
   }
 
+  async sealBusinessDay(body) {
+    assertStore(Object.keys(body).length === 1, 'INVALID_SEAL_REQUEST');
+    const day = dateLabel(body.businessDate);
+    // Insertion uses the database clock and the branch mutation lock, verifies
+    // all shifts through that day have closed, and makes the seal irreversible.
+    return this.first(
+      `INSERT INTO erp.store_business_day_seals (tenant_id,branch_id,business_date,sealed_by)
+       VALUES ($1,$2,$3,$4) RETURNING business_date::text AS "businessDate",
+         sealed_at AS "sealedAt", sealed_by AS "sealedBy", shift_count AS "shiftCount"`,
+      [day, this.actor],
+    );
+  }
+
+  async businessDaySeals(params) {
+    const day = params.has('date') ? dateLabel(params.get('date')) : null;
+    return (await this.query(
+      `SELECT business_date::text AS "businessDate",sealed_at AS "sealedAt",
+         sealed_by AS "sealedBy",shift_count AS "shiftCount"
+       FROM erp.store_business_day_seals
+       WHERE tenant_id=$1 AND branch_id=$2 AND ($3::date IS NULL OR business_date=$3)
+       ORDER BY business_date DESC LIMIT 100`,
+      [day],
+    )).rows;
+  }
+
   async reservedStock(itemCode) {
     const row = await this.first(
       `SELECT coalesce(sum((line->>'baseQuantity')::numeric),0)::text AS quantity
@@ -308,7 +333,8 @@ export class StoreService {
       total = count(String(total + gross), 'SALE_TOTAL');
       tax += taxFils;
       lines.push({
-        itemCode, unitCode, description: unit.description, taxBps: unit.tax_bps,
+        itemCode, unitCode, description: unit.description, familyCode: unit.family_code,
+        taxBps: unit.tax_bps, taxIncluded: unit.tax_included,
         ...asText({ quantity, baseQuantity: count(String(base), 'BASE_QUANTITY', 1n),
           unitPriceFils: unit.price_fils, totalFils: gross, taxFils }),
       });
@@ -319,7 +345,8 @@ export class StoreService {
       assertStore(BigInt(stock.quantity_milliunits) >= quantity + reserved, 'INSUFFICIENT_STOCK', 409);
     }
     return this.document('sale', {
-      shiftId: shift.shift_id, lines, totalFils: String(total), taxFils: String(tax),
+      shiftId: shift.shift_id, cashierSubject: this.actor, lines,
+      totalFils: String(total), taxFils: String(tax),
     }, shift.shift_id);
   }
 
@@ -421,7 +448,7 @@ export class StoreService {
         BigInt(stock.carrying_fils) + cost, stock.cost_complete && !original.posting.incompleteItems.includes(item));
     }
     const draft = await this.document('refund', {
-      ...original.data, shiftId: shift.shift_id, reason, reversalOf: documentId,
+      ...original.data, shiftId: shift.shift_id, cashierSubject: this.actor, reason, reversalOf: documentId,
     }, shift.shift_id);
     const total = BigInt(draft.totalFils);
     const tax = BigInt(draft.taxFils);

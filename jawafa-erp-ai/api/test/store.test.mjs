@@ -89,6 +89,25 @@ test('store API validates actor, tenant, branch and role and scopes scale hotkey
   });
 });
 
+test('supervisor creation and price revision become visible to all authorized clients', async () => {
+  const itemCode = 'JW-' + marker.toUpperCase();
+  const create = { itemCode, familyCode:'VEG', description:'صنف يدوي تجريبي',
+    unit:'KG', priceFils:'420', taxBps:'1600', taxIncluded:true };
+  assert.equal((await request('/catalog/items', {body:create})).status,403);
+  const supervisor = {actor:'store-supervisor'};
+  assert.equal((await valid('/catalog/items', {...supervisor,body:create})).catalogScope,'tenant');
+  assert.equal((await request('/catalog/items', {...supervisor,body:create})).status,409);
+  for (const actor of ['store-clerk','store-finance','store-supervisor']) {
+    const data = await valid('/catalog?q='+itemCode, {actor});
+    assert.equal(data.items[0].price_fils,'420');
+    assert.equal(data.items[0].tax_bps,1600);
+  }
+  await valid('/catalog/prices', {...supervisor, body:{
+    itemCode, unitCode:'KG', expectedPriceFils:'420', priceFils:'510',
+  }});
+  assert.equal((await valid('/catalog?q='+itemCode)).items[0].price_fils,'510');
+});
+
 test('camera assignments and live views reject streams owned by another branch', async () => {
   const supervisor = { actor: 'store-supervisor' };
   const cameras = await valid('/cameras', supervisor);
@@ -253,4 +272,61 @@ test('camera service serves the verified local browser player', async () => {
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-security-policy'), /default-src 'none'/);
   assert.ok((await response.text()).length > 10000);
+});
+
+test('business-day seal requires supervisor, ended day, and exact branch scope', async () => {
+  const past = '2019-12-17';
+  const supervisor = { actor: 'store-supervisor' };
+  const sealPath = '/business-days/seal';
+  const today = (await pool.query('SELECT erp.store_business_day(clock_timestamp())::text AS day')).rows[0].day;
+  const opts = { body: { businessDate: past } };
+  assert.equal((await request(sealPath, opts)).status, 403);
+  assert.equal((await request(sealPath, { ...opts, actor: 'store-finance' })).status, 403);
+  assert.equal((await request(sealPath, { ...supervisor, body: { businessDate: today } })).body.error,
+    'BUSINESS_DAY_NOT_ENDED');
+  const key = randomUUID();
+  const sealed = await valid(sealPath, { ...opts, ...supervisor, key });
+  assert.equal(sealed.businessDate, past);
+  assert.equal(sealed.sealedBy, 'store-supervisor');
+  assert.equal(sealed.shiftCount, 0);
+  assert.ok(new Date(sealed.sealedAt).getTime() > 0);
+  assert.deepEqual(await valid(sealPath, { ...opts, ...supervisor, key }), sealed);
+  assert.equal((await request(sealPath, { ...opts, ...supervisor })).body.error, 'BUSINESS_DAY_SEALED');
+  assert.deepEqual((await valid('/business-days?date=' + past, { actor: 'store-finance' })).items, [sealed]);
+  assert.deepEqual((await valid('/business-days?date=' + past, { actor: 'other-finance', branchId: otherBranch })).items, []);
+});
+
+test('direct sale insert waiting behind a closure is rejected after close commits', async () => {
+  const { shiftId } = await valid('/shifts', { body: { registerId: 'POS-STALE', openingFils: '0' } });
+  const closer = await pool.connect();
+  const writer = await pool.connect();
+  let writing;
+  try {
+    for (const cx of [closer, writer]) {
+      await cx.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+      await cx.query("SELECT set_config('erp.tenant_id',$1,true),set_config('erp.branch_id',$2,true)", [tenant, branch]);
+      await cx.query("SET LOCAL statement_timeout='6s'");
+    }
+    await closer.query(`INSERT INTO erp.store_shift_closures
+      (tenant_id,branch_id,shift_id,closed_by,reconciliation) VALUES ($1,$2,$3,'store-supervisor','{}')`,
+    [tenant,branch,shiftId]);
+    const writerPid = (await writer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    writing = writer.query(`INSERT INTO erp.store_documents
+      (tenant_id,branch_id,document_id,kind,shift_id,created_by,data) VALUES ($1,$2,$3,'sale',$4,'store-clerk','{}')`,
+    [tenant,branch,randomUUID(),shiftId]).then(() => null,error => error);
+    let waited = false;
+    for(let i=0;i<20;i++) {
+      const blocked = await closer.query('SELECT cardinality(pg_blocking_pids($1)) AS blockers',[writerPid]);
+      if (blocked.rows[0].blockers > 0) { waited = true; break; }
+      await new Promise(resolve => setTimeout(resolve,25));
+    }
+    assert.equal(waited,true,'writer did not wait on closure transaction');
+    await closer.query('COMMIT');
+    assert.equal((await writing)?.message,'SHIFT_CLOSED');
+  } finally {
+    await Promise.allSettled([closer.query('ROLLBACK'),writer.query('ROLLBACK')]);
+    await writing;
+    closer.release();
+    writer.release();
+  }
 });
