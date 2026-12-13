@@ -292,6 +292,35 @@
     const viewerLogout=document.getElementById('aas-viewer-signout');
     viewerLogout?.addEventListener('click',()=>{void signOut()});
     const setMessage=text=>{if(status)status.textContent=text;};
+    let recover=root.querySelector('#owner-recover');
+    if(emailLogin&&!recover){
+      recover=document.createElement('button');
+      recover.type='button';
+      recover.id='owner-recover';
+      recover.textContent='استعادة كلمة مرور Firebase عبر البريد';
+      const note=document.createElement('p');
+      note.className='small muted';
+      note.textContent='أدخل بريد الحساب المعتمد ثم اتبع رابط التحقق المرسل إليه. لا يغيّر ذلك صلاحيات الحساب أو مفتاح TrustSoft.';
+      emailLogin.append(recover,note);
+      const submit=emailLogin.querySelector('button[type=submit]');
+      if(submit)submit.textContent='تسجيل الدخول إلى الأقسام المتوافقة';
+    }
+    recover?.addEventListener('click',async()=>{
+      const field=emailLogin?.querySelector('[name=owner-login-email]');
+      if(!field?.reportValidity()||recover.disabled)return;
+      const address=field.value.trim();
+      recover.disabled=true;
+      try{
+        await ready;
+        await auth.sendPasswordResetEmail(address);
+      }catch(error){
+        if(error?.code!=='auth/user-not-found'){
+          setMessage('تعذر طلب الاستعادة. تحقق من الاتصال وتفعيل خدمة البريد في Firebase ثم حاول لاحقًا.');
+          return;
+        }
+      }finally{recover.disabled=false;}
+      setMessage('إذا كان البريد مؤهلًا فستصلك رسالة تحقق من Firebase. افتح الرابط بنفسك ولا تشاركه.');
+    });
     const render=user=>{
       const authenticated=Boolean(user&&!user.isAnonymous);
       const verified=identityVerified(user);
