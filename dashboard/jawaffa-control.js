@@ -21,6 +21,30 @@ export function checkServerHealth(baseUrl) {
   return checkGateway(baseUrl, '/health');
 }
 if (typeof document !== 'undefined') {
+  const container = document.getElementById('jawaffa-private-controls');
+  if (container) {
+    const title = document.createElement('h2');
+    title.textContent = 'مركز صحة النظام';
+    const status = document.createElement('div');
+    status.id = 'service-health';
+    status.setAttribute('role', 'status');
+    const toolbar = document.createElement('div');
+    toolbar.className = 'toolbar';
+    const recheck = document.createElement('button');
+    recheck.id = 'service-check';
+    recheck.className = 'btn';
+    recheck.type = 'button';
+    recheck.textContent = 'إعادة فحص الخدمات المتاحة';
+    const link = document.createElement('a');
+    link.href = '#jawafa-trustsoft';
+    link.textContent = 'فحوص الوكيل وSQL وسجل الاستعادة داخل TrustSoft';
+    toolbar.append(recheck,link);
+    container.prepend(title,status,toolbar);
+    import('./service-health.js').catch(()=>{
+      recheck.disabled = true;
+      status.textContent = 'تعذر تحميل مركز الصحة. أعد تحميل الصفحة.';
+    });
+  }
   const result = document.getElementById('jawaffa-result');
   if (result && APPROVED_GATEWAY_ORIGIN) {
     for (const button of document.querySelectorAll('[data-jawaffa-check]')) {
