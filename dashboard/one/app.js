@@ -169,27 +169,56 @@ async function initCloud() {
   state.cloud = "ready";
   auth.onAuthStateChanged(onUser);
   render();
-  if (!EMULATOR) auth.getRedirectResult().catch(authError);
+  if (!EMULATOR) await finishRedirect();
+}
+
+const redirectFlag = "jawafa-google-return";
+async function finishRedirect() {
+  let pending = false;
+  try {
+    pending = sessionStorage.getItem(redirectFlag) === "1";
+    sessionStorage.removeItem(redirectFlag);
+  } catch {}
+  try {
+    const result = await auth.getRedirectResult();
+    if (pending && !result?.user && !auth.currentUser) authError({code:"auth/redirect-incomplete"});
+  } catch (e) { if (!auth.currentUser) authError(e); }
 }
 
 function authError(e) {
   const code = S(e?.code || "auth/unavailable",80);
-  const msg = /app.?check/i.test(code+" "+(e?.message||"")) ?
-    T("رفض Firebase التحقق من الموقع. راجع إعداد App Check ونطاق الموقع. ", "Firebase App Check failed. Check site registration. ") + code :
-    T("تعذر دخول Google. افتح الموقع مباشرة في Chrome واسمح بالنوافذ المنبثقة. ","Open directly in Chrome and allow popups. ") + code;
+  const check = /app.?check|INVALID_APP_CREDENTIAL/i.test(code+" "+(e?.message||""));
+  const closed = ["auth/popup-closed-by-user","auth/cancelled-popup-request","auth/popup-blocked","auth/operation-not-supported-in-this-environment"].includes(code);
+  const msg = check ? T("رفض Firebase التحقق من التطبيق. يلزم مراجعة تسجيل الموقع في App Check.", "Firebase rejected app verification. Check App Check registration.")
+    : closed ? T("لم تكتمل عملية الدخول في نافذة Google. يمكنك إعادة المحاولة أو المتابعة في الصفحة نفسها.", "Google sign-in did not finish. Retry or continue in this tab.")
+    : code === "auth/redirect-incomplete" ? T("رجعت من Google بدون جلسة دخول. افتح الرابط مباشرة في Chrome وأعد المحاولة.", "No session returned. Open directly in Chrome and retry.")
+    : code === "auth/unauthorized-domain" ? T("نطاق الموقع غير معتمد في Firebase.", "Domain not authorized in Firebase.")
+    : T("تعذر تسجيل الدخول عبر Google.", "Google sign-in failed.");
   let box=$("auth-error");
-  if (!box) { box=el("div",{id:"auth-error",class:"banner",role:"alert"});document.querySelector(".top").after(box); }
-  box.replaceChildren(msg,el("button",{onclick:()=>location.reload()},T("إعادة المحاولة","Retry")));
+  if (!box) { box=el("div",{id:"auth-error",class:"banner",role:"alert",tabindex:"-1"});document.querySelector(".top").after(box); }
+  box.replaceChildren(msg+" "+code,el("button",{onclick:auth && !check ? signIn : ()=>location.reload()},T("إعادة المحاولة","Retry")));
+  if (closed && !check) box.append(el("button",{onclick:()=>signIn(true)},T("الدخول في نفس الصفحة","Continue in this tab")));
+  box.focus();
 }
-async function signIn() {
+async function signIn(sameTab = false) {
   if (!auth) { toast(T("تسجيل الدخول غير متاح الآن.", "Sign-in unavailable.")); return; }
-  const provider = new fb.auth.GoogleAuthProvider();
-  provider.setCustomParameters({prompt:"select_account"});
-  try { await auth.signInWithPopup(provider); }
-  catch (e) {
-    if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) await auth.signInWithRedirect(provider).catch(authError);
-    else if (e?.code !== "auth/popup-closed-by-user" && e?.code !== "auth/cancelled-popup-request") authError(e);
-  }
+  if (state.signingIn || auth.currentUser) return;
+  state.signingIn = true;
+  $("auth-error")?.remove();
+  try {
+    const provider = new fb.auth.GoogleAuthProvider();
+    provider.setCustomParameters({prompt:"select_account"});
+    // A click event must never trigger a redirect implicitly.
+    if (sameTab === true) {
+      try { sessionStorage.setItem(redirectFlag,"1"); } catch {}
+      await auth.signInWithRedirect(provider);
+    } else {
+      await auth.signInWithPopup(provider);
+    }
+  } catch (e) {
+    if (sameTab === true) { try { sessionStorage.removeItem(redirectFlag); } catch {} }
+    if (!auth.currentUser) authError(e);
+  } finally { state.signingIn = false; }
 }
 
 function stopAll() { for (const k of Object.keys(unsubs)) { if (unsubs[k]) unsubs[k](); unsubs[k] = null; } }
@@ -199,7 +228,8 @@ function onUser(user) {
   stopAll();
   state.user = user && !user.isAnonymous ? { uid: user.uid, email: C.normalizeEmail(user.email), name: user.displayName || "", photo: user.photoURL || "" } : null;
   state.companies = []; state.invites = []; state.messages = []; state.tasks = []; state.branches = []; state.audit = []; state.employees = []; state.suppliers = []; state.orders = []; state.agentsAi = []; state.workspaces = []; state.scopeKey = null; state.companyId = null; state.profile = null;
-  if (!state.user) { render(); return; }
+  render(); // Authentication is independent of the first Firestore snapshot.
+  if (!state.user) return;
   // The profile remembers the last company across devices; localStorage is only a fallback.
   const me = state.user;
   fs.collection("profiles").doc(me.uid).get().then(d => { if (state.user === me) { state.profile = d.exists ? d.data() : {}; if (!state.companyId && state.profile.lastCompanyId && state.companies.some(c => c.id === state.profile.lastCompanyId)) selectCompany(state.profile.lastCompanyId); } }).catch(() => { state.profile = {}; });

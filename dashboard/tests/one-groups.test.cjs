@@ -6,12 +6,12 @@ test('four groups cover every view once, excluding the landing page',()=>{
  const views=Array.from(read('index.html').matchAll(/data-view="([^"]+)"/g),m=>m[1]);
  assert.deepEqual(['home',...groups.flatMap(g=>g[2].split(' '))].sort(),views.sort());
 });
-for(const code of ['auth/popup-blocked','auth/unauthorized-domain','auth/popup-closed-by-user']){
+for(const code of ['auth/popup-blocked','auth/unauthorized-domain','auth/popup-closed-by-user','auth/cancelled-popup-request','auth/invalid-app-credential']){
  test('Google sign-in handles '+code,async()=>{
   const events=[];
-  const ctx={authError:e=>events.push(e.code),auth:{signInWithPopup:async()=>{throw {code}},signInWithRedirect:async()=>{events.push('redirect');throw {code:'failed'}}},fb:{auth:{GoogleAuthProvider:class{setCustomParameters(){}}}}};
-  await vm.runInNewContext(js.slice(js.indexOf('async function signIn()'),js.indexOf('function onUser('))+';signIn()',ctx);
-  assert.deepEqual(events,code.endsWith('blocked')?['redirect','failed']:code.endsWith('domain')?[code]:[]);
+  const ctx={state:{},$:()=>null,authError:e=>events.push(e.code),auth:{signInWithPopup:async()=>{throw {code}},signInWithRedirect:async()=>{events.push('redirect');throw {code:'failed'}}},fb:{auth:{GoogleAuthProvider:class{setCustomParameters(){}}}}};
+  await vm.runInNewContext(js.slice(js.indexOf('async function signIn('),js.indexOf('function onUser('))+';signIn()',ctx);
+  assert.deepEqual(events,[code]);
  });
 }
 test('App Check verifies the primary app before auth, without emulator or bypass tokens',async()=>{
@@ -25,4 +25,13 @@ test('App Check verifies the primary app before auth, without emulator or bypass
  assert.deepEqual(seen,['key',true,false]);
  assert.ok(js.indexOf('await prepareLoginCheck(')<js.indexOf('auth = app.auth()'));
  await assert.rejects(prepare({appCheck:()=>({activate(){},getToken:async()=>{throw Error('reject')}})},sdk,'key',false));
+});
+
+test('only explicit same-tab action redirects and missing session is surfaced once',async()=>{
+ const events=[], storage=new Map();
+ const ctx={state:{},$:()=>null,sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+ authError:e=>events.push(e.code),auth:{signInWithPopup:async()=>events.push('popup'),signInWithRedirect:async()=>events.push('redirect'),getRedirectResult:async()=>({user:null})},fb:{auth:{GoogleAuthProvider:class{setCustomParameters(){}}}}};
+ const src=js.slice(js.indexOf('const redirectFlag'),js.indexOf('function authError('))+js.slice(js.indexOf('async function signIn('),js.indexOf('function stopAll('));
+ await vm.runInNewContext(src+';(async()=>{await Promise.all([signIn({type:"click"}),signIn()]);await signIn(true);await finishRedirect();await finishRedirect()})()',ctx);
+ assert.deepEqual(events,['popup','redirect','auth/redirect-incomplete']);
 });
