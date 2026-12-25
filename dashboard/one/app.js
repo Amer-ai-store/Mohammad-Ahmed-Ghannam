@@ -133,20 +133,32 @@ let fb, auth, fs;
 const unsubs = { companies: null, invites: null, messages: null, tasks: null, branches: null, audit: null, employees: null, suppliers: null, orders: null, agentsAi: null, workspaces: null };
 function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error(src)); document.head.append(s); }); }
 
+async function prepareLoginCheck(app, sdk, key, emulator) {
+  if (emulator || !key) return false;
+  const check = app.appCheck();
+  check.activate(new sdk.appCheck.ReCaptchaEnterpriseProvider(key), true);
+  await check.getToken(false);
+  return true;
+}
+
 async function initCloud() {
+  const loginKey = EMULATOR ? "" : aiSiteKey().trim();
   const cfg = window.AMER_FIREBASE_CONFIG;
   if (!cfg || !cfg.apiKey || !cfg.projectId) { state.cloud = "unconfigured"; render(); return; }
   try {
-    for (const m of ["app","auth","firestore"]) {
-      if (window.firebase?.[m]) continue;
+    for (const m of ["app", ...(loginKey ? ["app-check"] : []), "auth","firestore"]) {
+      const namespace = m === "app-check" ? "appCheck" : m;
+      if (window.firebase?.[namespace]) continue;
       const file = "firebase-"+m+"-compat.js";
       try { await loadScript("https://www.gstatic.com/firebasejs/"+FIREBASE_VERSION+"/"+file); }
       catch { await loadScript("https://cdn.jsdelivr.net/npm/firebase@"+FIREBASE_VERSION+"/"+file); }
-      if (!window.firebase?.[m]) throw Error(m);
+      if (!window.firebase?.[namespace]) throw Error(m);
     }
   } catch (e) { state.cloud = "failed"; render(); authError(e); return; }
   fb = window.firebase;
   const app = fb.apps.length ? fb.app() : fb.initializeApp(EMULATOR ? { ...cfg, projectId: "demo-jawafa-one" } : cfg);
+  try { await prepareLoginCheck(app, fb, loginKey, EMULATOR); }
+  catch { state.cloud = "failed"; render(); authError({code:"app-check/verification-failed"}); return; }
   auth = app.auth(); fs = app.firestore();
   if (EMULATOR) {
     auth.useEmulator("http://127.0.0.1:9099", { disableWarnings: true });
@@ -162,7 +174,9 @@ async function initCloud() {
 
 function authError(e) {
   const code = S(e?.code || "auth/unavailable",80);
-  const msg = T("تعذر دخول Google. افتح الموقع مباشرة في Chrome واسمح بالنوافذ المنبثقة. ","Open directly in Chrome and allow popups. ") + code;
+  const msg = /app.?check/i.test(code+" "+(e?.message||"")) ?
+    T("رفض Firebase التحقق من الموقع. راجع إعداد App Check ونطاق الموقع. ", "Firebase App Check failed. Check site registration. ") + code :
+    T("تعذر دخول Google. افتح الموقع مباشرة في Chrome واسمح بالنوافذ المنبثقة. ","Open directly in Chrome and allow popups. ") + code;
   let box=$("auth-error");
   if (!box) { box=el("div",{id:"auth-error",class:"banner",role:"alert"});document.querySelector(".top").after(box); }
   box.replaceChildren(msg,el("button",{onclick:()=>location.reload()},T("إعادة المحاولة","Retry")));

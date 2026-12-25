@@ -14,3 +14,15 @@ for(const code of ['auth/popup-blocked','auth/unauthorized-domain','auth/popup-c
   assert.deepEqual(events,code.endsWith('blocked')?['redirect','failed']:code.endsWith('domain')?[code]:[]);
  });
 }
+test('App Check verifies the primary app before auth, without emulator or bypass tokens',async()=>{
+ const prepare=vm.runInNewContext(js.slice(js.indexOf('async function prepareLoginCheck'),js.indexOf('async function initCloud'))+';prepareLoginCheck');
+ const seen=[];
+ const sdk={appCheck:{ReCaptchaEnterpriseProvider:class{constructor(k){seen.push(k)}}}};
+ const app={appCheck:()=>({activate:(_,refresh)=>seen.push(refresh),getToken:async force=>seen.push(force)})};
+ assert.equal(await prepare(app,sdk,'key',true),false);
+ assert.equal(await prepare(app,sdk,'',false),false);
+ assert.equal(await prepare(app,sdk,'key',false),true);
+ assert.deepEqual(seen,['key',true,false]);
+ assert.ok(js.indexOf('await prepareLoginCheck(')<js.indexOf('auth = app.auth()'));
+ await assert.rejects(prepare({appCheck:()=>({activate(){},getToken:async()=>{throw Error('reject')}})},sdk,'key',false));
+});
