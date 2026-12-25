@@ -169,3 +169,37 @@ details.scope summary{cursor:pointer}
 @media (max-width:860px){.task-board{grid-template-columns:1fr}}
 .task-card.late{border-color:var(--red)}
 a.notif{text-decoration:none;color:var(--fg);gap:.6rem;justify-content:flex-start}
+
+/* Night surfaces stay true black. Depth is confined to edges, not data scales. */
+:root[data-theme="dark"] {
+ --bg:#000;--bg-2:#000;--surface:#000;--surface-2:#000;
+ --line:#293532;--line-2:#475b55;--muted:#b1beba;--fg:#f6faf9;
+ --emerald:#45e5a1;--gold:#e3bd70;--gold-2:#ffe3a5;--red:#ff8085;
+ background:#000;
+}
+[data-theme="dark"] :is(body,.side,.top,.main,.hero,.panel,.plan.plus,.kpi,.bottom-nav,.statusbar,.table-wrap,th,td,input,textarea,select,.banner,.tile,.node,.ring,.saas-card,.view,.search,.nav a[aria-current="page"]) {background:#000}
+[data-theme="dark"] :is(.panel,.kpi,.hero,.table-wrap,.tile) {
+ box-shadow:inset 0 1px 0 #ffffff21,0 3px 0 #111917,0 4px 0 #23302c;
+}
+[data-theme="dark"] .kpi {border-color:color-mix(in srgb,var(--accent,var(--emerald)) 35%,black);
+ box-shadow:inset 0 1px 0 #ffffff25,0 3px 0 #19211f,0 8px 22px color-mix(in srgb,var(--accent,var(--emerald)) 9%,transparent)}
+[data-theme="dark"] .kpi .value {color:var(--accent,var(--emerald));text-shadow:0 2px 0 #21332b}
+[data-theme="dark"] .nav a[aria-current="page"] {box-shadow:inset -4px 0 var(--emerald);color:var(--emerald)}
+[data-theme="dark"] :is(.hero,.node.main .ring) {border-color:#886e3f}
+[data-theme="dark"] tr:hover td {box-shadow:inset 0 -1px var(--emerald)}
+.table-wrap:focus-visible,summary:focus-visible{outline:2px solid var(--emerald);outline-offset:2px}
+.table-wrap td.num,.kpi .value{font-variant-numeric:tabular-nums;unicode-bidi:isolate}
+.table-wrap td.num{white-space:nowrap}
+.panel,.view,.chart,.kpi{min-width:0}
+.chart svg{direction:ltr;height:auto}
+.chart text{font-size:13px}
+.chart summary{cursor:pointer;color:var(--fg);padding:.8rem 0}
+.chart .dot{stroke:var(--bg);stroke-width:2}
+.chart .dot:hover{stroke:var(--gold);stroke-width:4}
+#usage-opt-in{width:auto;min-height:0;accent-color:var(--emerald)}
+@media(max-width:600px){
+ .chart text{font-size:18px}
+ .kpi .value{font-size:1.35rem;overflow-wrap:anywhere}
+ .table-wrap{max-width:100%;overscroll-behavior-inline:contain}
+ .statusbar{padding-bottom:calc(5rem + env(safe-area-inset-bottom))}
+}

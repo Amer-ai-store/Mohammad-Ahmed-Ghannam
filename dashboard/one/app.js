@@ -867,7 +867,7 @@ function noData() {
 }
 
 function lineChart(points) {
-  const W = 600, H = 220, P = 34, L = 58;
+  const W = 600, H = 240, P = 40, L = 90;
   const max = Math.max(1, ...points.map(p => p.total));
   const x = (i) => L + (i * (W - L - P)) / Math.max(1, points.length - 1);
   const y = (v) => H - P - (v / max) * (H - 2 * P);
@@ -876,17 +876,28 @@ function lineChart(points) {
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", T("مبيعات يومية: ", "Daily sales: ") + points.map(p => p.day + " " + p.total).join("، "));
   const mk = (tag, attrs) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); svg.append(n); return n; };
-  const defs = document.createElementNS(ns, "defs"); defs.innerHTML = '<linearGradient id="g-em" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22c55e" stop-opacity=".45"/><stop offset="1" stop-color="#22c55e" stop-opacity="0"/></linearGradient>'; svg.append(defs);
+  const gradientId = "sales-" + points.length; const defs = document.createElementNS(ns, "defs"); defs.innerHTML = '<linearGradient id="g-em" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22c55e" stop-opacity=".45"/><stop offset="1" stop-color="#22c55e" stop-opacity="0"/></linearGradient>'; defs.firstChild.id = gradientId; svg.append(defs);
   for (let i = 0; i <= 4; i++) { const yy = P + (i * (H - 2 * P)) / 4; mk("line", { x1: L, x2: W - P, y1: yy, y2: yy, class: "grid-line" }); const t = mk("text", { x: L - 8, y: yy + 4, "text-anchor": "end" }); t.textContent = num(Math.round(max - (i * max) / 4)); }
   const d = points.map((p, i) => (i ? "L" : "M") + x(i) + " " + y(p.total)).join(" ");
-  mk("path", { d: d + ` L${x(points.length - 1)} ${H - P} L${x(0)} ${H - P} Z`, class: "area" });
+  mk("path", { d: d + ` L${x(points.length - 1)} ${H - P} L${x(0)} ${H - P} Z`, class: "area", style: "fill:url(#" + gradientId + ")" });
   mk("path", { d, class: "line" });
-  points.forEach((p, i) => { mk("circle", { cx: x(i), cy: y(p.total), r: 4, class: "dot" }); const t = mk("text", { x: x(i), y: H - 10, "text-anchor": "middle" }); t.textContent = p.day.slice(5); });
-  return el("div", { class: "chart" }, svg);
+  points.forEach((p, i) => {
+    const dot = mk("circle", { cx: x(i), cy: y(p.total), r: 5, class: "dot" });
+    const tip = document.createElementNS(ns, "title");
+    tip.textContent = p.day + " · " + money(p.total); dot.append(tip);
+    if (i === points.length - 1 || (i % Math.ceil(points.length / 5) === 0 && i < points.length - 2))
+      mk("text", { x: x(i), y: H - 10, "text-anchor": "middle" }).textContent = p.day.slice(5);
+  });
+  const total = points.reduce((sum,p) => sum + p.total, 0);
+  return el("div", { class: "chart" }, svg,
+    el("details", null, el("summary", null, T("الإجمالي دون الملغى · ", "Total excluding voids · ") + money(total)),
+      table([T("التاريخ (UTC)", "Date (UTC)"), T("المبيعات", "Sales")],
+        points.map(p => el("tr", null, el("td", {class:"ltr"}, p.day), el("td", {class:"num"}, money(p.total)))))));
+
 }
 
 function table(headers, rows) {
-  return el("div", { class: "table-wrap" }, el("table", null, el("thead", null, el("tr", null, ...headers.map(h => el("th", { scope: "col" }, h)))),
+  return el("div", { class: "table-wrap", tabindex: "0" }, el("table", null, el("thead", null, el("tr", null, ...headers.map(h => el("th", { scope: "col" }, h)))),
     el("tbody", null, ...(rows.length ? rows : [el("tr", null, el("td", { colspan: String(headers.length), class: "muted" }, T("لا توجد بيانات.", "No data.")))]))));
 }
 
@@ -898,7 +909,7 @@ function kpiCards(d) {
   return el("div", { class: "kpis" },
     card(T("تنبيهات تحتاج مراجعة", "Alerts to review"), num(findings.length), T("نتائج للتحقق — ليست اتهامات", "Leads, not accusations"), "#ef4444", true),
     card(T("إجمالي المبيعات (14 يومًا)", "Sales (14 days)"), money(k.sales), num(k.invoices) + T(" فاتورة", " invoices"), "#22c55e"),
-    card(T("قيمة المخزون", "Stock value"), money(k.stockValue), num(k.lowStock) + T(" صنف تحت حد الطلب", " items below reorder"), "#a78bfa"),
+    card(T("قيمة الأرصدة الموجبة بسعر الصنف", "Positive stock at item price"), money(k.stockValue), num(k.lowStock) + T(" صنف تحت حد الطلب", " items below reorder"), "#a78bfa"),
     card(T("شيكات مستحقة خلال 7 أيام", "Cheques due in 7 days"), num(k.chequesDue7), money(k.chequesDue7Amount), "#d9b45a"),
     card(T("الموظفون", "Employees"), num(k.employees), num(k.branches) + T(" فروع ومستودعات", " branches & warehouses"), "#38bdf8"));
 }
@@ -964,7 +975,7 @@ function renderInventory(v) {
 function renderFinance(v) {
   const d = dataset();
   if (!d) { v.replaceChildren(sectionHead(T("المالية والشيكات", "Finance & cheques")), noData()); return; }
-  const bank = new Set(d.bank.map(b => b.chequeNo));
+
   const bn = (id) => d.branches.find(b => b.id === id)?.name || id;
   v.replaceChildren(sectionHead(T("المالية والشيكات والصناديق", "Finance, cheques & cash"), SOURCE_BADGE[d.source](), demoToggle()),
     el("div", { class: "banner" }, T("قراءة فقط. لا يكتب هذا التطبيق إلى Jawafa_DB أو أي سجل محاسبي، ولا يوجد اتصال مالي حي في هذا الإصدار.", "Read only. This app never writes to Jawafa_DB or any accounting record; no live financial connection exists in this build.")),
@@ -972,7 +983,7 @@ function renderFinance(v) {
       el("div", { class: "panel" }, el("h3", null, T("الشيكات", "Cheques")),
         table([T("رقم", "No."), T("الجهة", "Party"), T("المبلغ", "Amount"), T("الاستحقاق", "Due"), T("المطابقة البنكية", "Bank match")],
           d.cheques.map(c => el("tr", null, el("td", { class: "ltr" }, c.no), el("td", null, c.party), el("td", { class: "num" }, money(c.amount)), el("td", null, fmtTime(c.due)),
-            el("td", null, c.status === "pending" ? badge("", T("معلق", "pending")) : bank.has(c.no) ? badge("live", T("مطابق", "matched")) : badge("blocked", T("غير مطابق", "unmatched"))))))),
+            el("td", null, c.status === "pending" ? badge("", T("معلق", "pending")) : C.matchesCheque(d.bank, c) ? badge("live", T("مطابق", "matched")) : badge("blocked", T("غير مطابق", "unmatched"))))))),
       el("div", { class: "panel" }, el("h3", null, T("فروقات الصناديق", "Cash variances")),
         table([T("الفرع", "Branch"), T("اليوم", "Day"), T("المتوقع", "Expected"), T("المعدود", "Counted"), T("الفرق", "Diff")],
           d.cash.map(c => { const diff = c.counted - c.expected; return el("tr", null, el("td", null, bn(c.branch)), el("td", { class: "ltr" }, c.day), el("td", { class: "num" }, money(c.expected)), el("td", { class: "num" }, money(c.counted)), el("td", { class: "num", style: Math.abs(diff) >= 50 ? "color:var(--red)" : null }, money(diff))); })))));

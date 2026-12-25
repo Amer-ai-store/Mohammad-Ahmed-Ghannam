@@ -325,17 +325,23 @@
     const start = new Date(now); start.setUTCHours(0, 0, 0, 0);
     for (let d = days - 1; d >= 0; d--) {
       const from = start.getTime() - d * 86400000, to = from + 86400000;
-      const total = data.invoices.filter(i => i.status !== "void" && i.at >= from && i.at < to).reduce((t, i) => t + i.total, 0);
+      const total = data.invoices.filter(i => i.status !== "void" && i.at >= from && i.at < to && i.at <= now).reduce((t, i) => t + i.total, 0);
       out.push({ day: new Date(from).toISOString().slice(0, 10), total: +total.toFixed(2) });
     }
     return out;
   }
+  function matchesCheque(bank, cheque) {
+    return bank.some(row => row.chequeNo === cheque.no && Number.isFinite(row.amount) &&
+      Number.isFinite(cheque.amount) && row.amount.toFixed(2) === cheque.amount.toFixed(2));
+  }
   function kpis(data) {
-    const valid = data.invoices.filter(i => i.status !== "void");
+    const snapshot = data.generatedAt || Date.now();
+    const start = new Date(snapshot).setUTCHours(0,0,0,0) - 13 * 86400000;
+    const valid = data.invoices.filter(i => i.status !== "void" && i.at >= start && i.at <= snapshot);
     const price = new Map(data.skus.map(s => [s.sku, s.price]));
     const stockValue = data.stock.reduce((t, s) => t + Math.max(0, s.qty) * (price.get(s.sku) || 0), 0);
     const low = data.stock.filter(s => s.qty < s.reorder);
-    const due7 = data.cheques.filter(c => c.status === "pending" && c.due - (data.generatedAt || Date.now()) <= 7 * 86400000);
+    const due7 = data.cheques.filter(c => c.status === "pending" && c.due >= snapshot && c.due <= snapshot + 7 * 86400000);
     return {
       sales: +valid.reduce((t, i) => t + i.total, 0).toFixed(2),
       invoices: valid.length,
@@ -350,5 +356,5 @@
 
   return { ROLES, INVITABLE_ROLES, roleOf, can, normalizeEmail, isEmail, inviteId, validCompanyName, validateSocial,
     branchScope, inScope, PROCURERS, APPROVERS, canManageEmployees, PO_STATES, PO_ACTION, poMoves, validateLines, poTotal, pendingApprovals, isDate, validateAgent, buildAiRequest, aiRunnable, TASK_STATES, TASK_PRIORITY, todayIso, isOverdue, canEditTask, notificationsFor, supplierStats,
-    MSG_STATES, canTransition, createRouter, FINDING_CLASS, classify, detectAnomalies, demoDataset, dailySales, kpis };
+    MSG_STATES, canTransition, createRouter, FINDING_CLASS, classify, detectAnomalies, demoDataset, dailySales, matchesCheque, kpis };
 });
