@@ -69,14 +69,29 @@ const NAV = [
   ["audit", "🧾", "سجل التدقيق", "Audit log"],
   ["plans", "★", "الخطط · Premium Plus", "Plans · Premium Plus"],
 ];
-const BOTTOM = ["home", "agents", "inventory", "sales", "company"];
+const GROUPS = [
+  ["المالية والذمم","Finance","finance investigations audit","#eac680"],
+  ["المخزون والمشتريات","Supply","inventory purchases suppliers approvals","#60dfb5"],
+  ["المبيعات ونقاط البيع","Sales","sales maps","#78bfff"],
+  ["الإدارة والموظفون","Operations","employees tasks notifications company branches members assistant agents aiagents connections plans","#c8a4ff"]
+];
 let current = "home";
-
+function navLink(id){
+  const [,ico,ar,en]=NAV.find(row=>row[0]===id);
+  return el("a",{href:"#"+id,"data-nav":id},el("span",{class:"ico","aria-hidden":"true"},ico),T(ar,en));
+}
+function groups(){
+  return GROUPS.map(([ar,en,ids,c],i)=>el("details",{class:"domain",style:"--tone:"+c},
+    el("summary",null,el("b",null,"0"+(i+1)),T(ar,en)),...ids.split(" ").map(navLink)));
+}
 function buildNav() {
-  $("nav").replaceChildren(...NAV.map(([id, ico, ar, en]) => id === "sep"
-    ? el("div", { class: "sep" }, T(ar, en))
-    : el("a", { href: "#" + id, "data-nav": id }, el("span", { class: "ico", "aria-hidden": "true" }, ico), T(ar, en))));
-  $("bottom-nav").replaceChildren(...BOTTOM.map(id => { const n = NAV.find(x => x[0] === id); return el("a", { href: "#" + id, "data-nav": id }, el("span", { class: "ico", "aria-hidden": "true" }, n[1]), T(n[2], n[3])); }));
+  $("nav").replaceChildren(navLink("home"),...groups());
+  $("bottom-nav").replaceChildren(navLink("home"),...GROUPS.map(([ar,en,ids,c],i)=>
+    el("button",{class:"group-btn",style:"--tone:"+c,onclick:()=>{
+      $("side").classList.add("open"); $("menu-btn").setAttribute("aria-expanded","true");
+      const panels=$("nav").querySelectorAll("details");
+      panels.forEach((node,k)=>node.open=k===i); panels[i].querySelector("summary").focus();
+    }},T(ar.split(" ")[0],en))));
   for (const node of document.querySelectorAll("[data-i18n]")) {
     const k = node.dataset.i18n; const d = I18N[k]; if (d) node.textContent = T(d[0], d[1]);
   }
@@ -93,6 +108,7 @@ function show(view) {
   view = (view || "home").replace(/^#/, "");
   if (!NAV.some(n => n[0] === view && view !== "sep")) view = "home";
   current = view;
+  $("nav").querySelectorAll("details").forEach(panel=>panel.open=!!panel.querySelector('[data-nav="'+view+'"]'));
   for (const f of document.querySelectorAll(`section.view[data-view="${view}"] form[data-dirty]`)) f.removeAttribute("data-dirty");
   for (const s of document.querySelectorAll("section.view")) s.hidden = s.dataset.view !== view;
   for (const a of document.querySelectorAll("[data-nav]")) { if (a.dataset.nav === view) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
@@ -121,8 +137,14 @@ async function initCloud() {
   const cfg = window.AMER_FIREBASE_CONFIG;
   if (!cfg || !cfg.apiKey || !cfg.projectId) { state.cloud = "unconfigured"; render(); return; }
   try {
-    if (!window.firebase?.firestore) for (const m of ["app", "auth", "firestore"]) await loadScript(`https://cdn.jsdelivr.net/npm/firebase@${FIREBASE_VERSION}/firebase-${m}-compat.js`);
-  } catch { state.cloud = "failed"; render(); return; }
+    for (const m of ["app","auth","firestore"]) {
+      if (window.firebase?.[m]) continue;
+      const file = "firebase-"+m+"-compat.js";
+      try { await loadScript("https://www.gstatic.com/firebasejs/"+FIREBASE_VERSION+"/"+file); }
+      catch { await loadScript("https://cdn.jsdelivr.net/npm/firebase@"+FIREBASE_VERSION+"/"+file); }
+      if (!window.firebase?.[m]) throw Error(m);
+    }
+  } catch (e) { state.cloud = "failed"; render(); authError(e); return; }
   fb = window.firebase;
   const app = fb.apps.length ? fb.app() : fb.initializeApp(EMULATOR ? { ...cfg, projectId: "demo-jawafa-one" } : cfg);
   auth = app.auth(); fs = app.firestore();
@@ -134,22 +156,32 @@ async function initCloud() {
   }
   state.cloud = "ready";
   auth.onAuthStateChanged(onUser);
+  render();
+  if (!EMULATOR) auth.getRedirectResult().catch(authError);
 }
 
+function authError(e) {
+  const code = S(e?.code || "auth/unavailable",80);
+  const msg = T("تعذر دخول Google. افتح الموقع مباشرة في Chrome واسمح بالنوافذ المنبثقة. ","Open directly in Chrome and allow popups. ") + code;
+  let box=$("auth-error");
+  if (!box) { box=el("div",{id:"auth-error",class:"banner",role:"alert"});document.querySelector(".top").after(box); }
+  box.replaceChildren(msg,el("button",{onclick:()=>location.reload()},T("إعادة المحاولة","Retry")));
+}
 async function signIn() {
   if (!auth) { toast(T("تسجيل الدخول غير متاح الآن.", "Sign-in unavailable.")); return; }
   const provider = new fb.auth.GoogleAuthProvider();
+  provider.setCustomParameters({prompt:"select_account"});
   try { await auth.signInWithPopup(provider); }
   catch (e) {
-    if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) await auth.signInWithRedirect(provider);
-    else if (e && e.code === "auth/unauthorized-domain") toast(T("هذا النطاق غير مضاف إلى Firebase Authentication › Authorized domains.", "Add this domain to Firebase Authentication authorized domains."));
-    else if (e && e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") toast(T("تعذّر تسجيل الدخول: ", "Sign-in failed: ") + S(e.code || e.message, 100));
+    if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) await auth.signInWithRedirect(provider).catch(authError);
+    else if (e?.code !== "auth/popup-closed-by-user" && e?.code !== "auth/cancelled-popup-request") authError(e);
   }
 }
 
 function stopAll() { for (const k of Object.keys(unsubs)) { if (unsubs[k]) unsubs[k](); unsubs[k] = null; } }
 
 function onUser(user) {
+  if (user) $("auth-error")?.remove();
   stopAll();
   state.user = user && !user.isAnonymous ? { uid: user.uid, email: C.normalizeEmail(user.email), name: user.displayName || "", photo: user.photoURL || "" } : null;
   state.companies = []; state.invites = []; state.messages = []; state.tasks = []; state.branches = []; state.audit = []; state.employees = []; state.suppliers = []; state.orders = []; state.agentsAi = []; state.workspaces = []; state.scopeKey = null; state.companyId = null; state.profile = null;
@@ -917,9 +949,9 @@ function kpiCards(d) {
 function renderHome(v) {
   const d = dataset(), c = company();
   const hero = el("div", { class: "hero" },
-    el("div", { class: "small", style: "color:var(--gold-2);letter-spacing:.08em" }, "JAWAFA ONE AI · UNIFIED ENTERPRISE COMMAND"),
-    el("h1", null, T("مرحبًا بك في مركز القيادة الذكي", "Welcome to the smart command center")),
-    el("p", null, T("منصة موحدة لإدارة الأسواق والمطاعم والأفران والمستودعات — مجانية لكل صاحب مصلحة، بلا رسوم ولا عمولة.", "One platform for markets, restaurants, bakeries and warehouses — free for every business, no fees, no commission.")),
+    el("div", { class: "small", style: "color:var(--gold-2);letter-spacing:.08em" }, "JAWAFA   /   ONE     +     04"),
+    el("h1", null, T("جوافة • مركز الأعمال", "Welcome to the smart command center")),
+    el("p", null, T("اختر أحد الأقسام الأربعة أو ابحث عن شاشة بالاسم.", "Choose a workspace or search by screen name.")),
     el("div", { class: "toolbar" },
       c ? el("span", { class: "badge verified" }, "🏢 " + S(c.name, 60) + " · " + T(C.ROLES[role()]?.ar || "", C.ROLES[role()]?.en || ""))
         : state.user ? el("button", { class: "gold", onclick: () => { location.hash = "#company"; } }, T("أنشئ شركتك مجانًا", "Create your company — free"))
@@ -933,7 +965,7 @@ function renderHome(v) {
     el("div", { class: "hub" }, ...integrations().slice(0, 8).map(i => el("a", { class: "tile", href: "#connections" }, el("b", null, i.name), STATUS_BADGE[i.status]()))));
   const assistant = el("div", { class: "panel" }, el("h3", null, T("مساعد جوافة الذكي", "Jawafa assistant"), badge("blocked", "Gemini: BLOCKED")),
     el("div", { class: "chips" }, ...quickQuestions().map(q => el("button", { onclick: () => { location.hash = "#assistant"; ask(q); } }, q))));
-  v.replaceChildren(hero,
+  v.replaceChildren(hero, el("div",{class:"domains"},...groups()),
     d ? kpiCards(d) : noData(),
     el("div", { class: "cols-3" },
       el("div", { class: "panel" }, el("h3", null, T("تحليل المبيعات — آخر 7 أيام", "Sales — last 7 days"), d ? SOURCE_BADGE[d.source]() : null), d ? lineChart(C.dailySales(d, 7)) : el("p", { class: "muted" }, "—")),
@@ -1287,6 +1319,6 @@ document.addEventListener("change", (e) => { const f = e.target && e.target.form
 document.addEventListener("submit", (e) => { e.target.removeAttribute("data-dirty"); }, true);
 document.addEventListener("reset", (e) => { e.target.removeAttribute("data-dirty"); render(); }, true);
 buildNav(); setupSearch(); show(location.hash.slice(1));
-initCloud();
+initCloud().catch(authError);
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 window.__jawafaState = state; // read-only inspection for tests

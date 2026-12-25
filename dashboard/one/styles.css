@@ -143,7 +143,7 @@ td.num{font-variant-numeric:tabular-nums}
   .search{display:none}
   .top{padding:.6rem .8rem}
   .content{padding:.8rem;padding-bottom:5rem}
-  .bottom-nav{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;bottom:0;inset-inline:0;z-index:15;background:var(--bg-2);border-top:1px solid var(--line)}
+  .bottom-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:fixed;bottom:0;inset-inline:0;z-index:15;background:var(--bg-2);border-top:1px solid var(--line)}
   .bottom-nav a{display:flex;flex-direction:column;align-items:center;font-size:.72rem;padding:.45rem 0 .55rem;color:var(--muted);text-decoration:none}
   .bottom-nav a[aria-current="page"]{color:var(--emerald)}
   .bottom-nav .ico{font-size:1.15rem}
@@ -203,3 +203,20 @@ a.notif{text-decoration:none;color:var(--fg);gap:.6rem;justify-content:flex-star
  .table-wrap{max-width:100%;overscroll-behavior-inline:contain}
  .statusbar{padding-bottom:calc(5rem + env(safe-area-inset-bottom))}
 }
+
+.domains{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:1.25rem 0;align-items:start}
+.domain{min-width:0;border-radius:16px;border:1px solid var(--line);background:var(--surface);overflow:hidden}
+.domain summary{display:flex;gap:.6rem;align-items:center;padding:1rem;font-weight:700;cursor:pointer;list-style:none;line-height:1.5}
+.domain summary:after{content:"+";margin-inline-start:auto}
+.domain[open] summary:after{content:"−"}
+.domain b{font:600 .85rem var(--mono);color:var(--tone);background:#080b10;padding:.45rem;border-radius:9px}
+.domains .domain{border-top:2px solid var(--tone);box-shadow:0 4px 0 var(--line),0 14px 28px #0002}
+.domains summary{min-height:105px;flex-wrap:wrap}
+.domains b{font-size:1.15rem;border-radius:50%;padding:.7rem;box-shadow:inset 0 1px 2px var(--tone),0 4px 0 #15191b}
+.domains a{display:flex;gap:.65rem;padding:.85rem;border-top:1px solid var(--line)}
+.domain a:hover,.domain summary:hover{background:var(--emerald-soft)}
+.nav .domain{margin:.45rem 0;border-radius:12px}
+.nav .domain summary{padding:.7rem;font-size:.88rem}
+.bottom-nav .group-btn{background:var(--surface);border:0;border-top:2px solid var(--tone);border-radius:0;color:var(--fg);padding:.3rem 0;font-size:.72rem;min-width:0}
+@media(max-width:1150px){.domains{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:570px){.domains{gap:10px}.domains summary{padding:.65rem;font-size:.85rem}.domains .domain[open]{grid-column:1/-1}.domains b{font-size:.85rem}}
