@@ -4,6 +4,7 @@
 // screen that shows it says so. Company, membership, tasks and agent messages are real Firestore
 // records protected by firestore.rules (tested in tests/firestore).
 import { OFFICIAL_AGENTS } from "../aas/official-agent-roster.mjs";
+import { sourceEligible, fetchPrivateReports } from "./live-source.mjs";
 
 const C = window.JawafaCore;
 const FIREBASE_VERSION = "10.14.1";
@@ -121,7 +122,8 @@ function show(view) {
 const state = {
   cloud: "loading", // loading | ready | unconfigured | failed
   user: null, profile: null, companies: [], companyId: null, invites: [], messages: [], tasks: [], branches: [], audit: [], employees: [], suppliers: [], orders: [], agentsAi: [], workspaces: [], scopeKey: null,
-  demo: store.get("jawafa-one-demo", "1") === "1",
+  // Example figures are opt-in each new production session, not a persisted default.
+  demo: EMULATOR && store.get("jawafa-one-demo", "1") === "1",
   localRouter: C.createRouter(),
 };
 const company = () => state.companies.find(c => c.id === state.companyId) || null;
@@ -224,6 +226,7 @@ async function signIn(sameTab = false) {
 function stopAll() { for (const k of Object.keys(unsubs)) { if (unsubs[k]) unsubs[k](); unsubs[k] = null; } }
 
 function onUser(user) {
+  resetPrivateSource();
   if (user) $("auth-error")?.remove();
   stopAll();
   state.user = user && !user.isAnonymous ? { uid: user.uid, email: C.normalizeEmail(user.email), name: user.displayName || "", photo: user.photoURL || "" } : null;
@@ -251,6 +254,7 @@ function onUser(user) {
 }
 
 function selectCompany(id) {
+  resetPrivateSource();
   for (const k of ["messages", "tasks", "branches", "audit", "agentsAi", "workspaces"]) { if (unsubs[k]) unsubs[k](); unsubs[k] = null; }
   state.companyId = id; state.messages = []; state.tasks = []; state.branches = []; state.audit = []; state.agentsAi = []; state.workspaces = [];
   aiState.answer = null; aiState.error = null; aiState.editingAgent = null;
@@ -662,7 +666,7 @@ function renderPurchases(v) {
       el("select", { id: "po-status", style: "width:auto", "aria-label": T("تصفية حسب الحالة", "Filter by status"), onchange: () => renderPurchases(v) }, el("option", { value: "" }, T("كل الحالات", "All statuses")), ...C.PO_STATES.map(s => el("option", { value: s, selected: s === filter }, T(...PO_LABEL[s])))),
       csvBtn(() => downloadCsv("purchase-orders", "UNVERIFIED", [T("التاريخ", "Date"), T("المورد", "Supplier"), T("الفرع", "Branch"), T("الإجمالي", "Total"), T("الحالة", "Status")], list.map(o => [new Date(o.at).toISOString(), supplierName(o.supplierId), branchName(o.branchId), o.total, o.status])))),
     el("div", { class: "banner info" }, T("المسار: مسودة ← بانتظار الموافقة ← معتمد أو مرفوض ← مستلم. الأمر المعتمد لا يُعدَّل، وكل انتقال يُسجَّل في سجل التدقيق في العملية نفسها (تفرضه قواعد Firestore). هذه أوامر داخلية للمتابعة، وليست قيودًا محاسبية ولا تُكتب في قاعدة جوافة.", "Flow: draft → awaiting approval → approved or rejected → received. Approved orders cannot be edited, and every step is written to the audit log in the same operation (enforced by Firestore rules). These are internal tracking orders, not accounting entries, and nothing is written to the Jawafa database.")),
-    scopeNote() || "", form,
+    privateReports(["purchases"]), scopeNote() || "", form,
     el("div", { style: "margin-top:1rem" }, table([T("التاريخ", "Date"), T("المورد", "Supplier"), T("الفرع", "Branch"), T("الإجمالي", "Total"), T("الحالة", "Status"), T("السطور", "Lines"), ""], rows)));
 }
 
@@ -937,10 +941,43 @@ function demoToggle() {
   return el("button", { class: state.demo ? "" : "gold", onclick: () => { state.demo = !state.demo; store.set("jawafa-one-demo", state.demo ? "1" : "0"); render(); } },
     state.demo ? T("إخفاء البيانات التجريبية", "Hide demo data") : T("عرض بيانات تجريبية", "Show demo data"));
 }
-function noData() {
+const privateSource={data:null,error:null,loading:false,controller:null,gen:0,expiry:null};
+function resetPrivateSource(){
+  privateSource.controller?.abort(); clearTimeout(privateSource.expiry); privateSource.gen++;
+  Object.assign(privateSource,{data:null,error:null,loading:false,controller:null,expiry:null});
+}
+const privateConfig=()=>window.JAWAFA_ONE_PRIVATE_SOURCE;
+const canReadPrivate=()=>sourceEligible(privateConfig(),location,state.user,state.companyId,role());
+async function refreshPrivateSource(){
+  resetPrivateSource(); if(!canReadPrivate()){render();return;}
+  const gen=privateSource.gen,controller=new AbortController(),uid=state.user.uid,id=state.companyId;
+  privateSource.controller=controller;privateSource.loading=true;render();
+  const timer=setTimeout(()=>controller.abort(),10000);
+  try{
+    const data=await fetchPrivateReports({config:privateConfig(),loc:location,user:state.user,companyId:id,role:role(),
+      getToken:()=>auth.currentUser?.uid===uid?auth.currentUser.getIdToken():null,signal:controller.signal});
+    if(gen===privateSource.gen && canReadPrivate() && state.user.uid===uid && state.companyId===id){
+      privateSource.data=data; privateSource.expiry=setTimeout(()=>{if(gen===privateSource.gen){resetPrivateSource();render();}},Math.max(0,data.verifiedAt+900000-Date.now()));
+    }
+  }catch(e){if(gen===privateSource.gen)privateSource.error=S(e?.message||"SOURCE_UNAVAILABLE",90);}
+  finally{clearTimeout(timer);if(gen===privateSource.gen){privateSource.loading=false;render();}}
+}
+const privateLabels={sales:["المبيعات","Sales"],purchases:["المشتريات","Purchases"],inventory:["المخزون","Inventory"],payables:["الذمم","Payables"],postdated_cheques:["شيكات مؤجلة","Postdated cheques"]};
+function privateReports(keys=Object.keys(privateLabels)){
+  if(!canReadPrivate())return el("div",{class:"panel"},el("h3",null,T("تقارير Jawafa_DB الحقيقية","Real Jawafa_DB reports")),
+    el("p",{class:"muted"},T("تم إثبات القراءة المحلية من الخادم؛ الأرقام محجوبة حتى اعتماد البوابة الخاصة ومصادقة المالك.","Local SQL reading was verified; figures are withheld until the private gateway and owner authentication are accepted.")));
+  const data=privateSource.data && Date.now()-privateSource.data.verifiedAt<=900000?privateSource.data:null;
+  return el("div",{class:"panel"},el("h3",null,T("Jawafa_DB — تقارير مجمعة","Jawafa_DB — aggregate reports"),data?badge("verified","LIVE"):badge("built",T("بانتظار التحقق","Awaiting verification"))),
+    el("button",{class:"primary",disabled:privateSource.loading,onclick:refreshPrivateSource},privateSource.loading?T("جارٍ القراءة","Reading"):T("قراءة مباشرة","Read live")),
+    privateSource.error?el("p",{class:"banner err",role:"alert"},privateSource.error):null,
+    data?el("div",{class:"list"},...keys.map(k=>el("div",{class:"item"},el("b",null,T(...privateLabels[k])),el("div",{class:"value"},data.metrics[k]===null?"—":money(data.metrics[k])))),
+      el("p",{class:"small muted"},T("المصدر: Jawafa_DB · قراءة فقط · تحديث ","Source: Jawafa_DB · read only · updated ")+fmtTime(data.verifiedAt))):null,
+    el("p",{class:"small muted"},T("المؤشرات المجمعة فقط؛ تفاصيل الفواتير والشيكات والجرد غير مربوطة بعد.","Aggregate metrics only; invoice, cheque and stock detail reports are not connected yet.")));
+}
+function noData(keys) {
   return el("div", { class: "panel" }, el("h3", null, T("لا يوجد مصدر بيانات متصل", "No data source connected"), badge("blocked", "LIVE: BLOCKED")),
     el("p", { class: "muted" }, T("لا تُعرض أرقام تشغيلية دون اتصال حقيقي. اربط قاعدة بيانات عبر خادم آمن للقراءة فقط من مركز الربط، أو اعرض بيانات تجريبية موسومة للمعاينة.", "No operational figures are shown without a real connection. Connect a database through a secure read-only backend, or preview labelled demo data.")),
-    el("div", { class: "toolbar" }, demoToggle(), el("a", { href: "#connections" }, T("مركز الربط", "Integrations"))));
+    el("div", { class: "toolbar" }, demoToggle(), el("a", { href: "#connections" }, T("مركز الربط", "Integrations"))), privateReports(keys));
 }
 
 function lineChart(points) {
@@ -1022,7 +1059,7 @@ function googleG() { const s = document.createElementNS("http://www.w3.org/2000/
 
 function renderSales(v) {
   const d = dataset();
-  if (!d) { v.replaceChildren(sectionHead(T("المبيعات", "Sales")), noData()); return; }
+  if (!d) { v.replaceChildren(sectionHead(T("المبيعات", "Sales")), noData(["sales"])); return; }
   const branch = v.querySelector("#sales-branch")?.value || "";
   const bn = (id) => d.branches.find(b => b.id === id)?.name || id;
   const inv = d.invoices.filter(i => !branch || i.branch === branch).sort((a, b) => b.at - a.at).slice(0, 60);
@@ -1037,7 +1074,7 @@ function renderSales(v) {
 
 function renderInventory(v) {
   const d = dataset();
-  if (!d) { v.replaceChildren(sectionHead(T("المخزون والمستودعات", "Inventory & warehouses")), noData()); return; }
+  if (!d) { v.replaceChildren(sectionHead(T("المخزون والمستودعات", "Inventory & warehouses")), noData(["inventory"])); return; }
   const onlyLow = v.querySelector("#inv-low")?.checked || false;
   const bn = (id) => d.branches.find(b => b.id === id)?.name || id;
   const rows = d.stock.filter(s => !onlyLow || s.qty < s.reorder).sort((a, b) => a.qty - b.qty);
@@ -1051,7 +1088,7 @@ function renderInventory(v) {
 
 function renderFinance(v) {
   const d = dataset();
-  if (!d) { v.replaceChildren(sectionHead(T("المالية والشيكات", "Finance & cheques")), noData()); return; }
+  if (!d) { v.replaceChildren(sectionHead(T("المالية والشيكات", "Finance & cheques")), noData(["payables","postdated_cheques"])); return; }
 
   const bn = (id) => d.branches.find(b => b.id === id)?.name || id;
   v.replaceChildren(sectionHead(T("المالية والشيكات والصناديق", "Finance, cheques & cash"), SOURCE_BADGE[d.source](), demoToggle()),
@@ -1144,9 +1181,9 @@ function integrations() {
   return [
     { name: "Google Sign-In", status: "BUILT", note: T("مُنفّذ عبر Firebase Auth. يحتاج إضافة النطاق إلى Authorized domains والتحقق على النسخة المنشورة.", "Implemented with Firebase Auth. Needs the domain in Authorized domains and verification on the deployed site.") },
     { name: T("الشركات والصلاحيات (Firestore)", "Companies & RBAC (Firestore)"), status: "TEST_PASSED", note: T("15 اختبار قواعد على Firestore Emulator: عزل الشركات عبر API، الأدوار، الدعوات، الخطط.", "15 rules tests on the Firestore emulator: API-level isolation, roles, invites, plans.") },
-    { name: "SQL Server · Jawafa_DB", status: "BLOCKED", note: T("يحتاج خادم Backend آمن وحساب قراءة فقط محدود الجداول. لا اتصال من المتصفح أو الهاتف.", "Needs a secure backend and a least-privilege read-only account. No browser/phone connection.") },
+    { name: "SQL Server · Jawafa_DB", status: "BLOCKED", note: T("ثبتت القراءة المحلية لحساب القراءة فقط. الربط الخارجي للمالك واعتماد شهادة SQL لم يجتازا الاختبار بعد.", "Local read-only SQL read verified. Private owner gateway and SQL certificate acceptance have not yet passed.") },
     { name: "PostgreSQL / MySQL / REST", status: "NOT_STARTED", note: T("موصلات مستقبلية خلف الخادم نفسه.", "Future connectors behind the same backend.") },
-    { name: "Gemini", status: "BLOCKED", note: T("يوجد وكيل Gemini في AAS-CC (Cloudflare Worker) ولم يُربط بهذه المنصة متعددة الشركات بعد.", "A Gemini proxy exists in AAS-CC (Cloudflare Worker), not yet wired to this multi-company app.") },
+    { name: "Gemini", status: aiSiteKey() ? "BUILT" : "BLOCKED", note: T("مفتاح App Check مُهيأ في الإنتاج؛ تشغيل وكيل فعلي يحتاج تسجيل الدخول ومساحة عمل واختبار النموذج. المساعد المحلي ليس Gemini.", "Production App Check key is configured; a real agent run still needs sign-in, workspace and model verification. The local assistant is not Gemini.") },
     { name: "OpenAI / ChatGPT", status: "BLOCKED", note: T("يحتاج مفتاح API على الخادم. روابط محادثات ChatGPT ليست قناة API.", "Needs a server-side API key. ChatGPT conversation links are not an API.") },
     { name: T("المتجر / POS (لُقطة)", "Store / POS (Luqta)"), status: "BLOCKED", note: T("عميل لُقطة موجود في اللوحة السابقة؛ يحتاج خادمًا منشورًا بعنوان HTTPS دائم.", "Luqta client exists in the previous dashboard; needs a deployed HTTPS server.") },
     { name: "Google Maps", status: "BLOCKED", note: T("يحتاج مفتاح API مقيدًا بالنطاق.", "Needs a domain-restricted API key.") },
