@@ -35,3 +35,10 @@ test('only explicit same-tab action redirects and missing session is surfaced on
  await vm.runInNewContext(src+';(async()=>{await Promise.all([signIn({type:"click"}),signIn()]);await signIn(true);await finishRedirect();await finishRedirect()})()',ctx);
  assert.deepEqual(events,['popup','redirect','auth/redirect-incomplete']);
 });
+
+test('the production site key is ignored by the localhost emulator',()=>{
+ const src=js.slice(js.indexOf('function aiSiteKey()'),js.indexOf('async function getAiRunner()'))+';aiSiteKey()';
+ const S=(v,n)=>v.slice(0,n),window={JAWAFA_ONE_APPCHECK_SITE_KEY:'public-site-key'};
+ assert.equal(vm.runInNewContext(src,{EMULATOR:true,window,S}),'');
+ assert.equal(vm.runInNewContext(src,{EMULATOR:false,window,S}),'public-site-key');
+});

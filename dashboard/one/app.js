@@ -724,7 +724,8 @@ function scopeEditor(c, uid, r) {
 const AI_SDK = "11.10.0";
 const aiState = { editingAgent: null, running: false, answer: null, error: null, wsId: "", text: "" };
 let aiRunner = null;
-function aiSiteKey() { return S(window.JAWAFA_ONE_APPCHECK_SITE_KEY || "", 200); }
+// The local emulator must never consume production App Check or AI quota.
+function aiSiteKey() { return EMULATOR ? "" : S(window.JAWAFA_ONE_APPCHECK_SITE_KEY || "", 200); }
 async function getAiRunner() {
   if (EMULATOR && typeof window.__jawafaAiTestRun === "function") return window.__jawafaAiTestRun; // E2E stub only
   if (!C.aiRunnable(aiSiteKey(), false)) throw Object.assign(new Error("appcheck"), { code: "appcheck-missing" });
