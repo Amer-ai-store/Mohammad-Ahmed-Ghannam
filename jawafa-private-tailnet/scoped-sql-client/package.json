@@ -1,0 +1,8 @@
+{
+  "name": "jawafa-scoped-sql-client",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "tedious": "20.6.0"
+  }
+}
