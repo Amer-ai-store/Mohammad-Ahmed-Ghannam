@@ -9,14 +9,12 @@ const http=require('node:http');
 const https=require('node:https');
 const {execFile}=require('node:child_process');
 const {URL}=require('node:url');
+const path=require('node:path');
 
 const STATIC_BASE=new URL('https://amer-ai-store.github.io/Mohammad-Ahmed-Ghannam/');
 const HEADER={'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
-const HEALTH_SCRIPT=[
- "$ErrorActionPreference='Stop'",
- "$r=Invoke-RestMethod -UseDefaultCredentials -TimeoutSec 5 -Uri 'http://127.0.0.1:3467/health'",
- "[pscustomobject]@{ok=$r.ok;login=$r.login;database=$r.database;reader=$r.reader;writer=$r.writer;mode=$r.mode;tls_status=$r.tls_status} | ConvertTo-Json -Compress -Depth 3"
-].join('\n');
+const PREFLIGHT_PATH=path.join(__dirname,'sql-certificate-20261227','client','run-scoped-sql-preflight.ps1');
+const READER_CREDENTIAL_PATH='C:\\ProgramData\\Jawafa\\Secrets\\Jawafa_user_read_DPAPI.xml';
 const ERR=(message,status)=>Object.assign(new Error(message),{status});
 function reply(res,code,payload){
  if(res.writableEnded)return;
@@ -64,13 +62,24 @@ function authenticateOwner(bearer){
   req.end();
  });
 }
-function readWindowsHealth(){
+function normalizeScopedProof(v){
+ if(!v||v.schema!=='jawafa.scoped-sql-preflight.v1'||v.source!=='Jawafa_DB'||
+    v.tls_mode!=='VALIDATED_PRIVATE_CA'||v.ca_scope!=='THIS_CLIENT_ONLY'||
+    v.local_certificate_verified!==true||v.strict_tls!==true||
+    v.least_privilege!==true||v.sales_query_verified!==true||
+    v.production_accepted!==false||v.error||!Number.isInteger(v.visible_tables)||v.visible_tables<1)
+    throw ERR('STRICT_SQL_PROOF_FAILED',503);
+ return {ok:true,login:'user_read',database:'Jawafa_DB',reader:1,writer:0,
+   mode:'READ_ONLY_LOCAL',tls_status:'VERIFIED_TRUSTED_CERT',scoped_ca:true};
+}
+function readScopedHealth(script=PREFLIGHT_PATH){
  return new Promise((resolve,reject)=>{
-  execFile('powershell.exe',['-NoProfile','-NonInteractive','-Command',HEALTH_SCRIPT],
-    {timeout:7500,maxBuffer:12000,windowsHide:true},(error,stdout)=>{
-     if(error)return reject(ERR('LOCAL_READER_UNAVAILABLE',503));
-     try{resolve(JSON.parse(String(stdout).trim()))}
-     catch{reject(ERR('LOCAL_READER_INVALID_RESPONSE',503))}
+  execFile('powershell.exe',['-NoProfile','-NonInteractive','-File',script,
+    '-CredentialPath',READER_CREDENTIAL_PATH],
+    {timeout:38000,maxBuffer:16000,windowsHide:true},(error,stdout)=>{
+     if(error)return reject(ERR('STRICT_SQL_READER_UNAVAILABLE',503));
+     try{resolve(normalizeScopedProof(JSON.parse(String(stdout).trim())))}
+     catch{reject(ERR('STRICT_SQL_PROOF_FAILED',503))}
     });
  });
 }
@@ -85,7 +94,7 @@ function normalizeHealth(v,now=new Date()){
    reader_role:true,writer_role:false,read_only:true,checked_at:now.toISOString(),
    tls_status:tls,certificate_trusted:tls==='VERIFIED_TRUSTED_CERT',
    production_accepted:false,financial_records_returned:0,
-   note:'Local SQL reader attested via Windows auth. Financial KPIs require separately verified TLS, least privilege and accepted queries.'};
+   note:tls==='VERIFIED_TRUSTED_CERT'&&v.scoped_ca===true?'Scoped TLS, read-only identity and a live sales existence query verified. Financial KPIs remain gated pending owner and report acceptance.':'Local SQL reader attested. Financial KPIs require separately verified TLS, least privilege and accepted queries.'};
 }
 function proxyStatic(req,res,target){
  const upstream=https.get(target,{
@@ -104,7 +113,7 @@ function proxyStatic(req,res,target){
  upstream.on('timeout',()=>upstream.destroy());
  upstream.on('error',()=>{if(!res.headersSent)reply(res,502,{error:'STATIC_UPSTREAM_UNAVAILABLE'});else res.destroy()});
 }
-function createRouter({verifyOwner=authenticateOwner,fetchHealth=readWindowsHealth,staticProxy=proxyStatic}={}){
+function createRouter({verifyOwner=authenticateOwner,fetchHealth=readScopedHealth,staticProxy=proxyStatic}={}){
  return function route(req,res){
    let url;
    try{url=new URL(req.url,'http://localhost')}catch{reply(res,400,{error:'INVALID_URL'});return true}
@@ -132,4 +141,4 @@ function createRouter({verifyOwner=authenticateOwner,fetchHealth=readWindowsHeal
    return false;
  }
 }
-module.exports={createRouter,normalizeHealth,fixedStaticTarget,requireBearer};
+module.exports={createRouter,normalizeHealth,normalizeScopedProof,readScopedHealth,fixedStaticTarget,requireBearer};

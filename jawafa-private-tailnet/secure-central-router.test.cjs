@@ -2,7 +2,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http');
-const {createRouter,normalizeHealth,fixedStaticTarget,requireBearer}=require('./secure-central-router.cjs');
+const {createRouter,normalizeHealth,normalizeScopedProof,fixedStaticTarget,requireBearer}=require('./secure-central-router.cjs');
 const good=()=>({ok:true,login:'user_read',database:'Jawafa_DB',reader:1,writer:0,
  mode:'READ_ONLY_LOCAL',tls_status:'LOCAL_ENCRYPTED_CERT_CHAIN_NOT_VERIFIED'});
 function request(server,path,{method='GET',headers={}}={}){
@@ -100,4 +100,22 @@ test('approved static mirror never needs SQL or owner bearer',async()=>{
   assert.equal(x.body,'STATIC_TEST_OK');
   assert.equal(called,0);
  });
+});
+
+const scopedGood=()=>({schema:'jawafa.scoped-sql-preflight.v1',source:'Jawafa_DB',tls_mode:'VALIDATED_PRIVATE_CA',
+ ca_scope:'THIS_CLIENT_ONLY',local_certificate_verified:true,strict_tls:true,least_privilege:true,
+ sales_query_verified:true,visible_tables:1093,production_accepted:false,error:null});
+test('scoped proof reports verified TLS yet keeps financial production gate closed',()=>{
+ const status=normalizeHealth(normalizeScopedProof(scopedGood()));
+ assert.equal(status.certificate_trusted,true);
+ assert.equal(status.read_only,true);
+ assert.equal(status.financial_records_returned,0);
+ assert.equal(status.production_accepted,false);
+});
+test('scoped proof fails closed on any missing security or real sales check',()=>{
+ for(const bad of [{strict_tls:false},{least_privilege:false},{sales_query_verified:false},
+  {local_certificate_verified:false},{ca_scope:'MACHINE'},{source:'master'},{production_accepted:true},
+  {error:'TLS_ERROR'},{visible_tables:0}]){
+  assert.throws(()=>normalizeScopedProof({...scopedGood(),...bad}),e=>e.status===503);
+ }
 });
