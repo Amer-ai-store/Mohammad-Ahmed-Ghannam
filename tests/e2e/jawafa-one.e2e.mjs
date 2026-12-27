@@ -317,7 +317,7 @@ try {
   check('E2E-37', badRef === 'permission-denied', 'workspace "شاشة عقود الإيجار" uses the agent; a workspace pointing to a missing agent is rejected: ' + badRef);
   await a.page.waitForTimeout(300);
   const off = await a.page.evaluate(() => { const v = document.querySelector('section.view[data-view="aiagents"]'); const btn = [...v.querySelectorAll('button')].find(b => b.textContent.trim() === 'تشغيل'); return { disabled: btn?.disabled, blocked: /يلزم App Check/.test(v.textContent) }; });
-  check('E2E-38', off.disabled === true && off.blocked, 'without an App Check site key the Run button is disabled and marked "يلزم App Check"');
+  check('E2E-38', off.disabled === true && off.blocked, 'with the localhost emulator and no test runner, the Run button is disabled and marked "يلزم App Check"');
   await a.page.evaluate(() => { window.__jawafaAiTestRun = async (req) => { window.__lastAiReq = req; return 'ملخص تجريبي من نموذج بديل للاختبار'; }; });
   await nav(a.page, 'home'); await nav(a.page, 'aiagents'); await a.page.waitForTimeout(200);
   await aiView.locator('#ai-text').fill('لخّص فاتورة إيجار شهر 10');
