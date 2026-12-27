@@ -1,0 +1,10 @@
+# SQL private certificate staging — 2026-12-27
+
+Status: staged, not bound, not production accepted.
+
+- Existing SQL Server 2017 certificate configuration was backed up. A private internal RSA CA and an RSA 3072-bit server-authentication leaf with key exchange, matching server identities, and non-exportable private keys were generated on the authorized host. SQL service read access is limited to the leaf key. No private key, credential, certificate or customer data is committed here.
+- OS root trust import was not completed; no user or machine Windows Root trust was changed. The scoped client loads only the public internal CA for its own TLS connection, requires encryption, verifies the server name and chain, and rejects untrusted certificates. It never uses trustServerCertificate=true. Tedious 20.6.0 is pinned with a lockfile; dependency audit reported zero known vulnerabilities at staging time.
+- Actual negative preflight against the currently running SQL instance rejected the old untrusted certificate. The certificate signature, intended hostname, RSA and validity were checked separately. No authenticated positive TLS test has been claimed.
+- SQL remains running on its prior configuration. No public SQL listener, firewall, database data or schema has been changed. Private gateway remains status-only.
+- Approved maintenance window: 2026-12-28 02:00 Asia/Amman. Only after confirming the approved window and operational readiness: bind the prepared leaf; restart SQL if necessary; verify strict encrypted authenticated read-only access and existing POS/accounting functionality; revert to the exact previous configuration if any check fails. Do not mark production accepted until owner login, live report correctness, authorization and regression checks are successful.
+- The scoped preflight is a readiness tool, not a replacement for the application's live report integration. An independent gateway service identity and credential provisioning remain a separate production hardening task.
